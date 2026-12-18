@@ -32,11 +32,13 @@ class Api:
         base_url: str,
         *,
         session: str | None = None,
+        api_key: str | None = None,
         transport: httpx.BaseTransport | None = None,
         timeout: float = 30.0,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.session = session
+        self.api_key = api_key
         self._client = httpx.Client(
             base_url=self.base_url,
             timeout=timeout,
@@ -55,20 +57,23 @@ class Api:
         body: Mapping[str, Any] | None = None,
         params: Mapping[str, str] | None = None,
         signed_in: bool = True,
+        session_only: bool = False,
         idempotent: bool = False,
         missing_is_none: bool = False,
     ) -> dict[str, Any] | None:
         """One call. Returns the JSON answer; a refusal raises ``Refused``.
 
-        ``signed_in`` sends the session and fails first when there is none.
+        ``signed_in`` sends the session, or else the developer API key, and
+        fails first when there is neither. ``session_only`` never sends the key.
         ``idempotent`` sends a fresh ``Idempotency-Key``. ``missing_is_none``
         turns a 404 into ``None``, for a thing that may not exist yet.
         """
         headers: dict[str, str] = {}
         if signed_in:
-            if not self.session:
+            token = self.session or (None if session_only else self.api_key)
+            if not token:
                 raise NotSignedIn()
-            headers["Authorization"] = f"Bearer {self.session}"
+            headers["Authorization"] = f"Bearer {token}"
         if idempotent:
             headers["Idempotency-Key"] = str(uuid.uuid4())
         try:
@@ -83,7 +88,7 @@ class Api:
         if response.status_code == 404 and missing_is_none:
             return None
         if response.status_code >= 400:
-            raise _refusal(response, signed_in)
+            raise _refusal(response, signed_in and bool(self.session))
         if response.status_code == 204 or not response.content:
             return {}
         try:

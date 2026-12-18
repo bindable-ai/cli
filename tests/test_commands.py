@@ -437,3 +437,28 @@ def test_version(capsys: Any) -> None:
     except SystemExit as stopped:
         assert stopped.code == 0
     assert capsys.readouterr().out.strip() == f"bindable {__version__}"
+
+
+# ---------------------------------------------------------------- developer API key
+
+
+def test_gate_commands_work_with_a_developer_key_from_the_environment(
+    run: Any, fake: Fake, monkeypatch: Any
+) -> None:
+    from tests.conftest import recorded
+
+    monkeypatch.setenv("BINDABLE_API_KEY", "session-token-from-the-fake")
+    agent_id = "did:webvh:QmKey:api.fake.test:agents:k"
+    fake.agents[agent_id] = {**recorded("agent"), "agent_id": agent_id, "display_name": "k"}
+    assert run("--json", "gate", "install").code == errors.OK
+    assert run("--json", "gate", "connect", "--client", "claude-code").code == errors.OK
+    status = run("--json", "status").json["result"]
+    assert status["api_key"] is True and status["next"] is None
+    assert "session-token-from-the-fake" not in run("status").out
+
+
+def test_a_developer_key_never_registers_an_agent(run: Any, fake: Fake, monkeypatch: Any) -> None:
+    monkeypatch.setenv("BINDABLE_API_KEY", "session-token-from-the-fake")
+    result = run("--json", "agent", "register", "--name", "x")
+    assert result.code == errors.NOT_SIGNED_IN
+    assert not fake.calls("POST", "/v1/agent-registrations")

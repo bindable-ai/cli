@@ -141,6 +141,7 @@ person, in the browser.
 | `--api URL` | the Bindable API, default `https://api.bindable-ai.com` (also `BINDABLE_API_URL`) |
 | `--no-browser` | show links without opening them |
 | `--timeout SECONDS` | how long to wait for a browser step (default 900) |
+| `BINDABLE_API_KEY` | without a session, `gate install`, `gate connect`, `agent credential` and `status` use this developer API key. It is never stored or printed. Signing in and registering an agent always need the browser |
 
 ## What is kept on your machine
 

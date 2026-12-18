@@ -118,7 +118,7 @@ def _signed_in(ctx: Context) -> dict[str, Any] | None:
     if not ctx.api.session:
         return None
     try:
-        return ctx.api.call("GET", "/v1/me")
+        return ctx.api.call("GET", "/v1/me", session_only=True)
     except NotSignedIn:
         return None
 
@@ -226,7 +226,7 @@ def agent_register(ctx: Context, *, name: str) -> Result:
 
     if earlier:
         registered = ctx.api.call("GET", path("/v1/agents/{}", earlier["agent_id"]),
-                                  missing_is_none=True)
+                                  missing_is_none=True, session_only=True)
         if registered is not None:
             return _registered(ctx, registered)
 
@@ -236,7 +236,7 @@ def agent_register(ctx: Context, *, name: str) -> Result:
     else:
         private, public = new_key_pair()
     opened = ctx.api.call(
-        "POST", "/v1/agent-registrations", idempotent=True,
+        "POST", "/v1/agent-registrations", idempotent=True, session_only=True,
         body={"display_name": name, "public_key": public},
     ) or {}
     agent_id = str(opened["agent_id"])
@@ -258,7 +258,8 @@ def agent_register(ctx: Context, *, name: str) -> Result:
     ctx.out.say(f"Agent ID for {name}: {agent_id}")
 
     def check() -> Pending | Done[dict[str, Any]]:
-        agent = ctx.api.call("GET", path("/v1/agents/{}", agent_id), missing_is_none=True)
+        agent = ctx.api.call("GET", path("/v1/agents/{}", agent_id), missing_is_none=True,
+                             session_only=True)
         if agent is None:
             return Pending("waiting_for_acceptance")
         return Done(agent)
@@ -490,14 +491,18 @@ def status(ctx: Context) -> Result:
     pending = sorted((state.get("registrations") or {}).keys())
     if pending:
         result["registrations_waiting"] = pending
-    if me is None:
+    if me is None and not ctx.api.api_key:
         lines.append("Not signed in.")
         result["next"] = "bindable login"
         lines.append(f"Next: {result['next']}")
         return Result(result, lines)
 
-    result["user"] = {"full_name": me.get("full_name"), "email": me.get("email")}
-    lines.append(f"Signed in as {me.get('full_name')}.")
+    if me is not None:
+        result["user"] = {"full_name": me.get("full_name"), "email": me.get("email")}
+        lines.append(f"Signed in as {me.get('full_name')}.")
+    else:
+        result["api_key"] = True
+        lines.append("Not signed in; using the developer API key in BINDABLE_API_KEY.")
     agents = [a for a in _pages(ctx, "/v1/agents", "agents") if a.get("state") != "retired"]
     result["agents"] = [{"agent_id": a.get("agent_id"), "display_name": a.get("display_name"),
                          "mode": a.get("mode")} for a in agents]

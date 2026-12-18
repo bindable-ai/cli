@@ -11,6 +11,11 @@
     bindable verify FILE | --receipt ID
     bindable status
 
+Without a session, the commands that Bindable allows with a developer API key
+(agent credential, gate install, gate connect, status) use one from the
+``BINDABLE_API_KEY`` environment variable. It is never stored or printed.
+Signing in and registering an agent always need the browser.
+
 Every command takes ``--json`` (one JSON object on standard output) and
 ``--no-wait`` (stop with exit code 3 instead of waiting for the browser), so
 an agent can drive it. Exit codes are listed in ``bindable.errors``.
@@ -121,7 +126,8 @@ def main(
     out = Output(as_json=args.json, command=name or "menu", api=api_url,
                  out=stdout, err=stderr, stdin=stdin)
     store = Store(api_url)
-    api = Api(api_url, session=store.get_secret("session"), transport=transport)
+    api = Api(api_url, session=store.get_secret("session"),
+              api_key=os.environ.get("BINDABLE_API_KEY", "").strip() or None, transport=transport)
     options = wait or Options()
     options.wait = options.wait and not args.no_wait
     options.open_browser = options.open_browser and not args.no_browser

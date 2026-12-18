@@ -213,6 +213,7 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setenv("BINDABLE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("BINDABLE_KEYRING", "off")
     monkeypatch.delenv("BINDABLE_API_URL", raising=False)
+    monkeypatch.delenv("BINDABLE_API_KEY", raising=False)
     yield tmp_path / "home"
 
 
