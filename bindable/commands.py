@@ -665,7 +665,8 @@ def gate_tools(ctx: Context, gate: dict[str, Any]) -> list[str] | None:
 
 
 def gate_status(ctx: Context, *, agent: str | None) -> Result:
-    """The agent's Gate: its name, state, connected clients and last action."""
+    """The agent's Gate: its name, its state (which takes in the connected
+    clients), its tools and its last action."""
     agent_id = resolve_agent(ctx, agent)
     listed = next((a for a in _pages(ctx, "/v1/agents", "agents")
                    if a.get("agent_id") == agent_id), {})
@@ -674,10 +675,16 @@ def gate_status(ctx: Context, *, agent: str | None) -> Result:
                           params={"agent_id": agent_id}) or {}
     live = [c for c in answer.get("connections") or []
             if isinstance(c, dict) and not c.get("ended_at")]
-    clients = [str(c.get("client_name") or c.get("client_id_host") or "an app") for c in live]
+    clients = list(dict.fromkeys(
+        str(c.get("client_name") or c.get("client_id_host") or "an app") for c in live))
     used = sorted(str(c["last_used_at"]) for c in live if c.get("last_used_at"))
     last = used[-1] if used else None
-    state = "connected" if mine else "not connected"
+    if not mine:
+        state, shown_state = "not_installed", "Gate not installed"
+    elif not clients:
+        state, shown_state = "installed", "Gate installed, no client"
+    else:
+        state, shown_state = "connected", f"connected ({', '.join(clients)})"
     tools = gate_tools(ctx, mine) if mine else []
     as_arg = _as_argument(listed.get("display_name"), agent_id)
     shown = "could not be read" if tools is None else (", ".join(tools) or "none registered")
@@ -687,8 +694,7 @@ def gate_status(ctx: Context, *, agent: str | None) -> Result:
               "tools": tools, "last_action_at": last}
     lines = [f"Agent:       {label(listed.get('display_name'), agent_id)}",
              f"Gate:        {gate_name(mine) or 'none'}",
-             f"State:       {state}",
-             f"Clients:     {', '.join(clients) or 'none'}",
+             f"State:       {shown_state}",
              f"Tools:       {shown}",
              f"Last action: {last or 'none yet'}"]
     if not mine:

@@ -377,7 +377,7 @@ def test_gate_connect_apply_stops_when_the_command_fails(run: Any, registered: s
 
 def test_gate_status(run: Any, registered: str, fake: Fake) -> None:
     before = run("gate", "status", "--agent", "Docs helper")
-    assert "State:       not connected" in before.out
+    assert "State:       Gate not installed" in before.out
     assert "Tools:       none registered" in before.out
     assert "Next: bindable gate install --agent 'Docs helper'" in before.out
     run("gate", "connect", "--client", "claude-code")
@@ -387,6 +387,35 @@ def test_gate_status(run: Any, registered: str, fake: Fake) -> None:
     assert shown["gate"] == "Bindable MCP Gate" and shown["state"] == "connected"
     assert shown["clients"] == ["Claude Code"]
     assert "last_action_at" in shown
+
+
+def test_gate_status_state_with_no_client(run: Any, registered: str) -> None:
+    run("gate", "install")
+    result = run("gate", "status", "--agent", "Docs helper")
+    assert "State:       Gate installed, no client" in result.out
+    assert "Clients:" not in result.out
+    assert run("--json", "gate", "status").json["result"]["state"] == "installed"
+
+
+def test_gate_status_state_names_the_connected_clients(run: Any, registered: str,
+                                                       fake: Fake) -> None:
+    from tests.conftest import recorded
+
+    run("gate", "install")
+    fake.sign_in_from_client(registered)
+    codex = {**recorded("connection"), "agent_id": registered, "client_name": "Codex"}
+    again = {**recorded("connection"), "agent_id": registered}  # Claude Code, a second time
+    ended = {**recorded("connection"), "agent_id": registered, "client_name": "Old app",
+             "ended_at": "2026-12-20T00:00:00Z"}
+    fake.connections += [codex, again, ended]
+    result = run("gate", "status")
+    lines = result.out.splitlines()
+    assert "State:       connected (Claude Code, Codex)" in lines
+    assert not [line for line in lines if line.startswith("Clients:")]
+    assert "Old app" not in result.out
+    assert not [line for line in lines if line.startswith("Next:")]
+    shown = run("--json", "gate", "status").json["result"]
+    assert shown["state"] == "connected" and shown["clients"] == ["Claude Code", "Codex"]
 
 
 def test_gate_status_lists_the_tools_by_name_only(run: Any, registered: str,

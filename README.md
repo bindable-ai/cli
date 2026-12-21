@@ -132,8 +132,9 @@ the one Bindable gives for its hosted MCP Gate.
 Codex CLI and Gemini CLI are unconfirmed: Bindable has not tested them yet.
 
 `bindable gate status --agent "My agent"` shows the Gate, its state, the
-connected clients, the names of the MCP tools registered on the Gate, and the
-time of the last action.
+names of the MCP tools registered on the Gate, and the time of the last
+action. The state is `Gate not installed`, `Gate installed, no client`, or
+`connected (Claude Code, Codex)` with the clients signed in.
 
 ## Receipts
 

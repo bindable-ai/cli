@@ -17,6 +17,9 @@
   name, the tool says so, changes nothing and points to `/mcp`.
 - Every next step names the agent by its name, not its Agent ID.
 - The hosted Gate is always printed as the Bindable MCP Gate.
+- `bindable gate status` shows the clients in its state: `Gate installed, no
+  client`, or `connected (Claude Code, Codex)`. The separate clients line is
+  gone.
 
 ## 0.3.0 (not released)
 
