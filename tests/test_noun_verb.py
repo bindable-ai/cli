@@ -479,16 +479,104 @@ def test_reasons_for_a_pair() -> None:
         "the Receipt and the Trackpoint name different agents"]
 
 
-def test_receipt_show(run: Any, signed_in: Fake) -> None:
+def test_receipt_show_prints_a_summary_first(run: Any, signed_in: Fake) -> None:
     result = run("receipt", "show", "rcpt-1")
     assert result.code == errors.OK
-    assert "Agent ID: did:webvh:QmFake1" in result.out
-    assert "  outcome: released" in result.out
+    assert result.out.splitlines()[:6] == [
+        "Receipt rcpt-1",
+        "Action:     search_docs",
+        "Outcome:    Released",
+        "Decided at: 2026-12-21T13:00:00.000Z",
+        "Signed by:  Bindable (key key-from-the-fake)",
+        "Agent ID:   did:webvh:QmFake1:api.fake.test:a",
+    ]
+    for raw in ("nonce", "3045ab", "from the fake", "verdict"):
+        assert raw not in result.out  # raw fields only with --json
+    assert "All fields: bindable --json receipt show rcpt-1" in result.out
     assert "bindable receipt verify --receipt rcpt-1" in result.out
+
+
+def test_receipt_show_json_has_every_raw_field(run: Any, signed_in: Fake) -> None:
+    shown = run("--json", "receipt", "show", "rcpt-1").json["result"]
+    assert shown["receipt"]["nonce"] == "n-1" and shown["receipt"]["signature"] == "3045ab"
+    assert shown["summary"] == {"action": "search_docs", "outcome": "Released",
+                                "decided_at": "2026-12-21T13:00:00.000Z",
+                                "signed_by": "Bindable (key key-from-the-fake)",
+                                "agent_id": "did:webvh:QmFake1:api.fake.test:a"}
+
+
+def test_receipt_show_before_an_outcome_is_reported(run: Any, signed_in: Fake) -> None:
+    result = run("receipt", "show", "rcpt-2")
+    assert result.code == errors.OK
+    assert "Outcome:    not reported yet" in result.out
+
+
+def test_receipt_show_unknown(run: Any, signed_in: Fake) -> None:
+    assert run("receipt", "show", "nope").code == errors.ERROR
 
 
 def test_receipt_show_signed_out(run: Any) -> None:
     assert run("receipt", "show", "rcpt-1").code == errors.NOT_SIGNED_IN
+
+
+def test_receipt_list_newest_first(run: Any, registered: str, fake: Fake) -> None:
+    result = run("receipt", "list", "--agent", "Docs helper")
+    assert result.code == errors.OK
+    lines = result.out.splitlines()
+    assert lines[0] == f"Receipts for Docs helper ({registered}), newest first:"
+    assert lines[1].split() == ["TIME", "OUTCOME", "ACTION", "RECEIPT", "ID"]
+    rows = [line.split() for line in lines[2:5]]
+    assert rows == [
+        ["2026-12-21T13:00:00.000Z", "Released", "search_docs",
+         "7c0a0000-0000-4000-8000-000000000003"],
+        ["2026-12-21T12:00:00.000Z", "Blocked", "send_email",
+         "7c0a0000-0000-4000-8000-000000000002"],
+        ["2026-12-21T11:00:00.000Z", "Released", "read_file",
+         "7c0a0000-0000-4000-8000-000000000001"],
+    ]
+    assert lines[-1] == "To see one: bindable receipt show ID"
+
+
+def test_receipt_list_limit(run: Any, registered: str, fake: Fake) -> None:
+    result = run("--json", "receipt", "list", "--agent", "Docs helper", "--limit", "2")
+    shown = result.json["result"]
+    assert [r["action"] for r in shown["receipts"]] == ["search_docs", "send_email"]
+    assert shown["has_more"] is True
+    assert shown["receipts"][0] == {"time": "2026-12-21T13:00:00.000Z", "outcome": "Released",
+                                    "action": "search_docs",
+                                    "receipt_id": "7c0a0000-0000-4000-8000-000000000003"}
+    (call,) = fake.calls("GET", f"/v1/agents/{registered}/track")
+    assert call.url.params["limit"] == "2" and call.url.params["order"] == "newest_first"
+    human = run("receipt", "list", "--limit", "2")
+    assert "More: bindable receipt list --agent 'Docs helper' --limit 4" in human.out
+
+
+@pytest.mark.parametrize("limit", ["0", "201", "ten"])
+def test_receipt_list_limit_must_be_1_to_200(limit: str, run: Any, registered: str) -> None:
+    result = run("receipt", "list", "--limit", limit)
+    assert result.code == errors.USAGE
+    assert "1 to 200" in result.err
+
+
+def test_receipt_list_with_none_yet(run: Any, registered: str, fake: Fake) -> None:
+    fake.track = []
+    result = run("receipt", "list", "--agent", "Docs helper")
+    assert result.code == errors.OK
+    assert f"No Receipts yet for Docs helper ({registered})." in result.out
+    assert "then: bindable receipt list --agent 'Docs helper'" in result.out
+
+
+def test_receipt_list_signed_out(run: Any) -> None:
+    assert run("receipt", "list").code == errors.NOT_SIGNED_IN
+
+
+def test_the_wording_check_allows_only_the_four_receipt_field_names() -> None:
+    sys.path.insert(0, str(Path(__file__).parent.parent / "release"))
+    import wording
+
+    allowed = {"receipt_id", "decided_at", "action_type", "signing_key_id"}
+    assert allowed == wording.ALLOWED_WORDS
+    assert not wording.hits("receipt_id decided_at action_type signing_key_id")
 
 
 # ---------------------------------------------------------------- setup

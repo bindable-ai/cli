@@ -780,19 +780,77 @@ def not_verified_because(answer: dict[str, Any]) -> list[str]:
     return [r[0].upper() + r[1:] if i == 0 else r for i, r in enumerate(reasons)]
 
 
+OUTCOMES = {"released": "Released", "blocked": "Blocked"}
+
+
+def receipt_list(ctx: Context, *, agent: str | None, limit: int = 20) -> Result:
+    """The agent's latest Receipts, newest first, from its Track: when each was
+    decided, its outcome, the action and the Receipt's ID."""
+    agent_id = resolve_agent(ctx, agent)
+    name = _name_of(ctx, agent_id)
+    answer = ctx.api.call("GET", path("/v1/agents/{}/track", agent_id),
+                          params={"order": "newest_first", "limit": str(limit)}) or {}
+    rows = [{"time": item.get("decided_at"),
+             "outcome": OUTCOMES.get(str(item.get("outcome")), str(item.get("outcome") or "")),
+             "action": item.get("action_type"), "receipt_id": item.get("receipt_id")}
+            for item in (answer.get("track") or [])[:limit] if isinstance(item, dict)]
+    result = {"agent_id": agent_id, "display_name": name, "receipts": rows,
+              "has_more": bool(answer.get("has_more"))}
+    as_arg = _as_argument(name, agent_id)
+    if not rows:
+        return Result(result, [f"No Receipts yet for {label(name, agent_id)}.",
+                               "Run a task through the Gate, then: bindable receipt list "
+                               f"--agent {as_arg}"])
+    table = [("TIME", "OUTCOME", "ACTION", "RECEIPT ID")] + [
+        (str(r["time"] or ""), str(r["outcome"]), str(r["action"] or ""),
+         str(r["receipt_id"] or "")) for r in rows]
+    widths = [max(len(row[i]) for row in table) for i in range(3)]
+    lines = [f"Receipts for {label(name, agent_id)}, newest first:"]
+    lines += ["  ".join([*(row[i].ljust(widths[i]) for i in range(3)), row[3]])
+              for row in table]
+    if result["has_more"]:
+        lines.append(f"More: bindable receipt list --agent {as_arg} --limit {min(200, limit * 2)}")
+    lines.append("To see one: bindable receipt show ID")
+    return Result(result, lines)
+
+
 def receipt_show(ctx: Context, *, which: str) -> Result:
-    """One Receipt, as Bindable holds it. The tool names none of its fields:
-    it prints each one as Bindable gives it."""
+    """One Receipt: a summary for people (the action, its outcome, when it was
+    decided, who signed it, the Agent ID). ``--json`` gives the Receipt as
+    Bindable holds it, every field."""
     view = ctx.api.call("GET", path("/v1/receipts/{}", which)) or {}
     held = view.get("receipt")
     record: dict[str, Any] = held if isinstance(held, dict) else {}
-    lines = [f"Receipt {which}", f"Agent ID: {view.get('agent_id') or '?'}"]
-    for key in sorted(record):
-        value = record[key]
-        if isinstance(value, (str, int, float, bool)) and key != "agent_id":
-            lines.append(f"  {key}: {value}")
-    lines.append(f"To verify it: bindable receipt verify --receipt {which}")
-    return Result(view, lines)
+    outcome = _outcome_of(ctx, which)
+    key = record.get("signing_key_id")
+    summary = {"action": record.get("action_type"),
+               "outcome": OUTCOMES.get(outcome, outcome) if outcome else None,
+               "decided_at": record.get("decided_at"),
+               "signed_by": f"Bindable (key {key})" if key else "Bindable",
+               "agent_id": view.get("agent_id")}
+    lines = [f"Receipt {which}",
+             f"Action:     {summary['action'] or '?'}",
+             f"Outcome:    {summary['outcome'] or 'not reported yet'}",
+             f"Decided at: {summary['decided_at'] or '?'}",
+             f"Signed by:  {summary['signed_by']}",
+             f"Agent ID:   {summary['agent_id'] or '?'}",
+             f"All fields: bindable --json receipt show {which}",
+             f"To verify it: bindable receipt verify --receipt {which}"]
+    return Result({**view, "summary": summary}, lines)
+
+
+def _outcome_of(ctx: Context, which: str) -> str | None:
+    """The outcome its Trackpoint records (released or blocked), or None when
+    none is recorded yet."""
+    try:
+        point = ctx.api.call("GET", path("/v1/receipts/{}/trackpoint/public", which),
+                             signed_in=False, missing_is_none=True) or {}
+    except Refused:
+        return None
+    for holder in (point, point.get("trackpoint"), point.get("record")):
+        if isinstance(holder, dict) and holder.get("outcome"):
+            return str(holder["outcome"])
+    return None
 
 
 def _read_json(file: str, stdin: TextIO) -> dict[str, Any]:

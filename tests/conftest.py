@@ -57,6 +57,14 @@ class Fake:
          "removed_at": "2026-12-01T00:00:00Z"},
     ])
     gate_read_tools: list[dict[str, Any]] | None = None
+    track: list[dict[str, Any]] = field(default_factory=lambda: [
+        {"receipt_id": f"7c0a0000-0000-4000-8000-00000000000{n}", "outcome": outcome,
+         "action_type": action, "decided_at": f"2026-12-21T1{n}:00:00.000Z",
+         "verdict": "passed" if outcome == "released" else "failed"}
+        for n, outcome, action in ((3, "released", "search_docs"),
+                                   (2, "blocked", "send_email"),
+                                   (1, "released", "read_file"))])
+    outcomes: dict[str, str] = field(default_factory=lambda: {"rcpt-1": "released"})
     credential: dict[str, Any] | None = None
     issued: int = 0
     refuse: dict[tuple[str, str], tuple[int, dict[str, Any]]] = field(default_factory=dict)
@@ -153,6 +161,16 @@ class Fake:
             elif self.registration_expires:
                 read["state"] = "expired"
             return httpx.Response(200, json=read)
+        if method == "GET" and path.startswith("/v1/agents/") and path.endswith("/track"):
+            agent_id = path.removeprefix("/v1/agents/").removesuffix("/track")
+            if agent_id not in self.agents:
+                return _refusal(404, "agent_not_found")
+            assert request.url.params.get("order") == "newest_first"
+            limit = int(request.url.params.get("limit", "50"))
+            return httpx.Response(200, json={"track": self.track[:limit],
+                                             "has_more": len(self.track) > limit,
+                                             "next_cursor": "c" if len(self.track) > limit
+                                             else None, "order": "newest_first"})
         if method == "GET" and path.startswith("/v1/agents/"):
             agent_id = path.removeprefix("/v1/agents/")
             if agent_id not in self.agents:
@@ -206,14 +224,22 @@ class Fake:
             agent_id = request.url.params.get("agent_id", "")
             mine = [c for c in self.connections if c["agent_id"] == agent_id]
             return httpx.Response(200, json={"connections": mine})
+        if method == "GET" and path.endswith("/trackpoint/public"):
+            which = path.removeprefix("/v1/receipts/").removesuffix("/trackpoint/public")
+            if which not in self.outcomes:
+                return _refusal(404, "trackpoint_not_recorded")
+            return httpx.Response(200, json={"outcome": self.outcomes[which]})
         if method == "GET" and path.startswith("/v1/receipts/") and path.endswith("/public"):
             return httpx.Response(200, json={"record": "public copy from the fake"})
         if method == "GET" and path.startswith("/v1/receipts/"):
-            if path.removeprefix("/v1/receipts/") != "rcpt-1":
+            if path.removeprefix("/v1/receipts/") not in ("rcpt-1", "rcpt-2"):
                 return _refusal(404, "receipt_not_found")
-            return httpx.Response(200, json={"agent_id": "did:webvh:QmFake1:api.fake.test:a",
-                                             "receipt": {"outcome": "released",
-                                                         "note": "from the fake"}})
+            return httpx.Response(200, json={
+                "agent_id": "did:webvh:QmFake1:api.fake.test:a",
+                "receipt": {"action_type": "search_docs", "verdict": "passed",
+                            "decided_at": "2026-12-21T13:00:00.000Z",
+                            "signing_key_id": "key-from-the-fake", "signature": "3045ab",
+                            "nonce": "n-1", "note": "from the fake"}})
         if (method, path) == ("POST", "/v1/verify"):
             fine = body["record"].get("intact", True)
             return httpx.Response(200, json=recorded("verified" if fine else "not_verified"))

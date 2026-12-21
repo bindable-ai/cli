@@ -148,6 +148,12 @@ DENIED = frozenset({
     "ff6ae9919d4177721d4e00298abe8b08c0719a0981be6901377039a358732d3c",
 })
 
+# Field names the tool must read to list an agent's Receipts and to sum one
+# up (``bindable receipt list`` and ``bindable receipt show``). Allowed by
+# decision on 21 Dec 2026; these four only. Every other denied word stays
+# denied.
+ALLOWED_WORDS = frozenset({"receipt_id", "decided_at", "action_type", "signing_key_id"})
+
 # The public API, its public staging API (for ``bindable config set env
 # staging``), and the hosted MCP Gate. No other host of ours is named.
 ALLOWED_HOSTS = frozenset({"api.bindable-ai.com", "staging-api.bindable-ai.com",
@@ -196,6 +202,8 @@ def hits(text: str) -> list[tuple[int, str, str]]:
         return text.count("\n", 0, at) + 1
 
     for at, word in _candidates(text):
+        if word in ALLOWED_WORDS:
+            continue
         if _fingerprint(word) in DENIED:
             found.append((line(at), "denied word", ""))
     for what, pattern in SHAPES.items():

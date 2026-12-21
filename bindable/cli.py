@@ -76,6 +76,8 @@ COMMANDS = [
     Command("receipt verify", "receipt", "Ask Bindable to verify a Receipt",
             "bindable receipt verify receipt.json"),
     Command("receipt show", "receipt", "Show one Receipt", "bindable receipt show ID"),
+    Command("receipt list", "receipt", "List an agent's Receipts, newest first",
+            "bindable receipt list --agent \"Docs helper\" --limit 10"),
     Command("config set", "config", "Save a setting: env staging or production",
             "bindable config set env staging"),
     Command("config show", "config", "Show the env and where it comes from",
@@ -159,6 +161,16 @@ def _group(sub: Any, name: str) -> tuple[argparse.ArgumentParser, Any]:
                                      title="commands", help="one of the commands above")
 
 
+def _limit(given: str) -> int:
+    try:
+        number = int(given)
+    except ValueError:
+        number = 0
+    if not 1 <= number <= 200:
+        raise argparse.ArgumentTypeError("give a number from 1 to 200")
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = Parser(prog="bindable", add_help=False)
     parser.add_argument("-h", "--help", action="store_true", default=False)
@@ -210,6 +222,10 @@ def build_parser() -> argparse.ArgumentParser:
                            help="the ID of a Receipt; its public copy is verified")
     _leaf(receipt, "show", "receipt show").add_argument("which", metavar="ID",
                                                        help="the ID of a Receipt")
+    listing = _leaf(receipt, "list", "receipt list")
+    listing.add_argument("--agent", metavar="ID_OR_NAME")
+    listing.add_argument("--limit", type=_limit, default=20, metavar="N",
+                         help="how many, 1 to 200 (default 20)")
 
     _, settings = _group(sub, "config")
     setting = _leaf(settings, "set", "config set")
@@ -384,6 +400,8 @@ def _dispatch(ctx: commands.Context, args: argparse.Namespace, words: str,
         return commands.gate_status(ctx, agent=args.agent)
     if words == "receipt verify":
         return commands.verify(ctx, file=args.file, receipt=args.receipt, stdin=ctx.out.stdin)
+    if words == "receipt list":
+        return commands.receipt_list(ctx, agent=args.agent, limit=args.limit)
     if words == "receipt show":
         return commands.receipt_show(ctx, which=args.which)
     if words == "config set":
@@ -433,7 +451,7 @@ def _menu(ctx: commands.Context, args: argparse.Namespace,
         return errors.OK
     words = MENU[picked][1]
     defaults = {"again": False, "name": None, "agent": None, "client": None, "gate": "hosted-mcp",
-                "replace": False, "apply": False, "file": None, "receipt": None,
+                "replace": False, "apply": False, "file": None, "receipt": None, "limit": 20,
                 "with_credential": False}
     for key, value in defaults.items():
         setattr(args, key, value)

@@ -37,7 +37,7 @@ Commands are a noun, then a verb. Every command has `--help` with one example.
 | auth | `auth login`, `auth status`, `auth logout`, `whoami` |
 | agent | `agent list`, `agent create`, `agent show`, `agent retire`, `agent credential` |
 | gate | `gate install`, `gate connect`, `gate status` |
-| receipt | `receipt verify`, `receipt show` |
+| receipt | `receipt list`, `receipt show`, `receipt verify` |
 | config | `config set env staging\|production`, `config show` |
 | more | `setup`, `status`, `doctor`, `menu` |
 
@@ -139,10 +139,16 @@ action. The state is `Gate not installed`, `Gate installed, no client`, or
 ## Receipts
 
 ```bash
+bindable receipt list --agent "My agent" --limit 10
+bindable receipt show ID
 bindable receipt verify receipt.json
 bindable receipt verify --receipt ID
-bindable receipt show ID
 ```
+
+`receipt list` shows the agent's Receipts, newest first: the time, the
+outcome (Released or Blocked), the action and the Receipt ID. `receipt show`
+sums one up: the action, its outcome, when it was decided, who signed it and
+the Agent ID. `bindable --json receipt show ID` gives every field.
 
 `receipt verify` asks Bindable to verify the Receipt online and prints
 Verified, or Not verified with the reason. The tool does no checking of its

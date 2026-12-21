@@ -22,6 +22,11 @@
   gone.
 - `bindable agent show` and `bindable status` print the mode as Tracking or
   Control; `--json` gives `tracking` or `control`.
+- New `bindable receipt list --agent NAME [--limit N]`: the agent's Receipts,
+  newest first, with the time, outcome (Released or Blocked), action and
+  Receipt ID; `--json` too.
+- `bindable receipt show` sums the Receipt up first: action, outcome, when it
+  was decided, who signed it, and the Agent ID. Every field is in `--json`.
 
 ## 0.3.0 (not released)
 
