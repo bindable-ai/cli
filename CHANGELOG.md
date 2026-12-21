@@ -12,6 +12,11 @@
   for an approval it did not start.
 - `bindable gate status` lists the names of the MCP tools registered on the
   Gate.
+- The Gate is added to a client as `bindable`, or `bindable-staging` when the
+  env is staging. With `--apply`, if Claude Code already has a server by that
+  name, the tool says so, changes nothing and points to `/mcp`.
+- Every next step names the agent by its name, not its Agent ID.
+- The hosted Gate is always printed as the Bindable MCP Gate.
 
 ## 0.3.0 (not released)
 

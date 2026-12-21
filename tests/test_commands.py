@@ -390,7 +390,8 @@ def test_status_signed_out_names_the_next_step(run: Any, fake: Fake) -> None:
 
 
 def test_status_through_every_step(run: Any, registered: str, fake: Fake) -> None:
-    assert run("--json", "status").json["result"]["next"] == "bindable gate install"
+    assert run("--json", "status").json["result"]["next"] == \
+        "bindable gate install --agent 'Docs helper'"
     run("gate", "install")
     assert run("--json", "status").json["result"]["next"].startswith("bindable gate connect")
     assert run("gate", "connect", "--client", "claude-code").code == errors.ACTION_NEEDED

@@ -155,14 +155,36 @@ def _gate_url(gate: dict[str, Any]) -> str:
     return str(url) if url else HOSTED_MCP_GATE
 
 
-def client_commands(client: str, url: str) -> list[str]:
+# The name the Gate gets in the client, per env, so production and staging can
+# sit side by side in one client.
+SERVER_NAMES = {"production": "bindable", "staging": "bindable-staging"}
+
+# The hosted Gate, as this tool always names it.
+HOSTED_GATE_NAME = "Bindable MCP Gate"
+
+
+def server_name(env: str) -> str:
+    """The client's name for the Gate: bindable, or bindable-staging on staging."""
+    return SERVER_NAMES.get(env, "bindable")
+
+
+def gate_name(gate: dict[str, Any] | None) -> str | None:
+    """A Gate's name as printed: the hosted one is always the Bindable MCP Gate."""
+    if not gate:
+        return None
+    if gate.get("bindable_operated"):
+        return HOSTED_GATE_NAME
+    return str(gate.get("display_name") or "Gate")
+
+
+def client_commands(client: str, url: str, server: str = "bindable") -> list[str]:
     """The exact commands that add the hosted MCP Gate to a client."""
     if client == "claude-code":
-        return [f"claude mcp add --transport http --scope user bindable {url}"]
+        return [f"claude mcp add --transport http --scope user {server} {url}"]
     if client == "codex":
-        return [f"codex mcp add bindable --url {url}", "codex mcp login bindable"]
+        return [f"codex mcp add {server} --url {url}", f"codex mcp login {server}"]
     if client == "gemini":
-        return [f"gemini mcp add --transport http --scope user bindable {url}"]
+        return [f"gemini mcp add --transport http --scope user {server} {url}"]
     raise Usage(f"Unknown client {client!r}; choose one of: {', '.join(CLIENTS)}",
                 code="client_unknown")
 
@@ -439,7 +461,8 @@ def _registered(ctx: Context, agent: dict[str, Any]) -> Result:
          "private_key_kept_in": ctx.store.where},
         [f"Created {agent.get('display_name')}.", f"Agent ID: {agent_id}",
          f"The private key stays on this machine, in {ctx.store.where}.",
-         "Next: bindable gate connect --client claude-code"],
+         "Next: bindable gate connect --agent "
+         f"{_as_argument(agent.get('display_name'), agent_id)} --client claude-code"],
     )
 
 
@@ -462,7 +485,8 @@ def agent_credential(ctx: Context, *, agent: str | None, replace: bool) -> Resul
                                    "To replace it: bindable agent credential --replace")
         elif not replace:
             raise NotConfirmed(f"{CREDENTIAL_WARNING} To replace it: bindable agent credential "
-                               f"--agent {agent_id} --replace",
+                               f"--agent {_as_argument(detail.get('display_name'), agent_id)} "
+                               "--replace",
                                code="replace_needed")
     issued = ctx.api.call("POST", path("/v1/agents/{}/credential", agent_id),
                           idempotent=True) or {}
@@ -477,7 +501,8 @@ def agent_credential(ctx: Context, *, agent: str | None, replace: bool) -> Resul
         [("A new credential replaced the earlier one." if in_force
           else "The agent has a credential now."),
          f"It is kept in {ctx.store.where} and is never shown.",
-         f"Next: bindable gate status --agent {agent_id}"],
+         "Next: bindable gate status --agent "
+         f"{_as_argument(detail.get('display_name'), agent_id)}"],
     )
 
 
@@ -502,28 +527,29 @@ def gate_install(ctx: Context, *, agent: str | None, gate: str = "hosted-mcp") -
                      body={"agent_id": agent_id}, idempotent=True)
     url = _gate_url(hosted)
     return Result(
-        {"agent_id": agent_id, "gate": hosted.get("display_name"), "url": url,
+        {"agent_id": agent_id, "gate": gate_name(hosted), "url": url,
          "already": already},
-        [("The hosted MCP Gate was already connected to this agent." if already
-          else "The hosted MCP Gate is connected to this agent."),
+        [(f"The {HOSTED_GATE_NAME} was already connected to this agent." if already
+          else f"The {HOSTED_GATE_NAME} is connected to this agent."),
          f"Address: {url}",
-         "Next: bindable gate connect --client claude-code (or codex, gemini)"],
+         f"Next: bindable gate connect --agent {_as_argument(_name_of(ctx, agent_id), agent_id)}"
+         " --client claude-code (or codex, gemini)"],
     )
 
 
 # What the person does next in each client. The client, not this tool, starts
 # the sign-in that opens the Bindable approval page.
 SIGN_IN_IN_CLIENT = {
-    "claude-code": "start Claude Code, run /mcp, choose bindable and sign in",
-    "codex": "run codex mcp login bindable and sign in",
-    "gemini": "start Gemini CLI, run /mcp auth bindable and sign in",
+    "claude-code": "start Claude Code, run /mcp, choose {server} and sign in",
+    "codex": "run codex mcp login {server} and sign in",
+    "gemini": "start Gemini CLI, run /mcp auth {server} and sign in",
 }
 
 
-def connect_next(client: str, name: str | None, agent_id: str) -> str:
+def connect_next(client: str, server: str, name: str | None, agent_id: str) -> str:
     """The next step after the client command, for the person to do."""
-    return (f"Next: {SIGN_IN_IN_CLIENT[client]}; your browser then opens the Bindable "
-            "approval page. Then run bindable gate status --agent "
+    return (f"Next: {SIGN_IN_IN_CLIENT[client].format(server=server)}; your browser then "
+            "opens the Bindable approval page. Then run bindable gate status --agent "
             f"{_as_argument(name, agent_id)}")
 
 
@@ -547,28 +573,56 @@ def gate_connect(ctx: Context, *, agent: str | None, client: str, apply: bool = 
         mine = _hosted_gate(_pages(ctx, "/v1/gates", "gates", {"agent_id": agent_id}))
         if mine is None:
             raise Stop("The hosted MCP Gate is not connected to this agent yet. "
-                       f"Run: bindable gate install --agent {agent_id}",
+                       f"Run: bindable gate install --agent {_as_argument(name, agent_id)}",
                        code="gate_not_installed")
-    commands = client_commands(client, _gate_url(mine))
+    server = server_name(ctx.env)
+    commands = client_commands(client, _gate_url(mine), server)
     confirmed = client in CONFIRMED_CLIENTS
     ctx.out.say(f"Agent: {label(name, agent_id)}")
     if not confirmed:
         ctx.out.say(f"Note: {CLIENTS[client]} through the hosted MCP Gate is unconfirmed: "
                     "Bindable has not tested it yet.")
+    already = False
     if apply:
-        for command in commands:
-            ctx.out.say(f"Running: {command}")
-            _run_client_command(command, runner)
+        already = client == "claude-code" and _claude_has_server(server, runner)
+        if already:
+            ctx.out.say(f"Claude Code already has an MCP server named {server}, so nothing was "
+                        f"added. In Claude Code, run /mcp and choose {server}.")
+        else:
+            for command in commands:
+                ctx.out.say(f"Running: {command}")
+                _run_client_command(command, runner)
     else:
         ctx.out.say(f"Add the Gate to {CLIENTS[client]} (or run this again with --apply):")
         for command in commands:
             ctx.out.say(f"  {command}")
-    following = connect_next(client, name, agent_id)
+        if client == "claude-code":
+            ctx.out.say(f"If Claude Code says {server} already exists, it is already added: "
+                        f"skip the command and run /mcp in Claude Code.")
+    following = connect_next(client, server, name, agent_id)
     return Result(
-        {"agent_id": agent_id, "display_name": name, "client": client, "commands": commands,
-         "applied": apply, "confirmed": confirmed, "next": following},
+        {"agent_id": agent_id, "display_name": name, "client": client, "server": server,
+         "commands": commands, "applied": apply and not already, "already_added": already,
+         "confirmed": confirmed, "next": following},
         [following], errors.ACTION_NEEDED,
     )
+
+
+def _claude_has_server(server: str, runner: Any = None) -> bool:
+    """Whether Claude Code already has an MCP server by this name
+    (``claude mcp get NAME`` succeeds). Nothing is changed."""
+    import shutil
+    import subprocess
+
+    words = ["claude", "mcp", "get", server]
+    if runner is None:
+        if shutil.which("claude") is None:
+            raise Stop("claude is not installed or not on PATH. Install it, then run this "
+                       "again; or run without --apply and copy the command.",
+                       code="client_not_installed")
+        runner = subprocess.run
+    done = runner(words, check=False, capture_output=True)
+    return getattr(done, "returncode", 1) == 0
 
 
 def _run_client_command(command: str, runner: Any = None) -> None:
@@ -625,21 +679,22 @@ def gate_status(ctx: Context, *, agent: str | None) -> Result:
     last = used[-1] if used else None
     state = "connected" if mine else "not connected"
     tools = gate_tools(ctx, mine) if mine else []
+    as_arg = _as_argument(listed.get("display_name"), agent_id)
     shown = "could not be read" if tools is None else (", ".join(tools) or "none registered")
     result = {"agent_id": agent_id, "display_name": listed.get("display_name"),
-              "gate": mine.get("display_name") if mine else None, "state": state,
+              "gate": gate_name(mine), "state": state,
               "url": _gate_url(mine) if mine else None, "clients": clients,
               "tools": tools, "last_action_at": last}
     lines = [f"Agent:       {label(listed.get('display_name'), agent_id)}",
-             f"Gate:        {mine.get('display_name') if mine else 'none'}",
+             f"Gate:        {gate_name(mine) or 'none'}",
              f"State:       {state}",
              f"Clients:     {', '.join(clients) or 'none'}",
              f"Tools:       {shown}",
              f"Last action: {last or 'none yet'}"]
     if not mine:
-        lines.append(f"Next: bindable gate install --agent {agent_id}")
+        lines.append(f"Next: bindable gate install --agent {as_arg}")
     elif not clients:
-        lines.append(f"Next: bindable gate connect --agent {agent_id} --client claude-code")
+        lines.append(f"Next: bindable gate connect --agent {as_arg} --client claude-code")
     return Result(result, lines)
 
 
@@ -795,10 +850,11 @@ def status(ctx: Context) -> Result:
         lines.append(f"Agent: {detail.get('display_name')} ({current}), {detail.get('mode')} mode")
         lines.append(f"Hosted MCP Gate: {'connected' if hosted else 'not connected'}")
         lines.append(f"Apps signed in: {', '.join(str(c) for c in connected) or 'none'}")
+        as_arg = _as_argument(detail.get("display_name"), str(current))
         if not hosted:
-            result["next"] = "bindable gate install"
+            result["next"] = f"bindable gate install --agent {as_arg}"
         elif not connected:
-            result["next"] = "bindable gate connect --client claude-code"
+            result["next"] = f"bindable gate connect --agent {as_arg} --client claude-code"
         else:
             result["next"] = None
     lines.append(f"Next: {result['next']}" if result.get("next") else "Ready.")
@@ -967,7 +1023,7 @@ def whoami(ctx: Context) -> Result:
 def _gate_of(ctx: Context, agent_id: str) -> str | None:
     detail = ctx.api.call("GET", path("/v1/agents/{}", agent_id), missing_is_none=True) or {}
     hosted = [g for g in detail.get("gates") or [] if isinstance(g, dict)]
-    return str(hosted[0].get("display_name") or "Gate") if hosted else None
+    return gate_name(hosted[0]) if hosted else None
 
 
 def agent_list(ctx: Context) -> Result:
@@ -1029,7 +1085,8 @@ def agent_retire(ctx: Context, *, agent: str, yes: bool) -> Result:
                "and it is permanent.")
     if not yes:
         if not ctx.out.interactive:
-            raise NotConfirmed(f"{warning} To go on: bindable agent retire {agent_id} --yes",
+            raise NotConfirmed(f"{warning} To go on: bindable agent retire "
+                               f"{_as_argument(found.get('display_name'), agent_id)} --yes",
                                code="confirm_needed")
         ctx.out.say(warning)
         if not ctx.out.ask_yes("Retire it?"):

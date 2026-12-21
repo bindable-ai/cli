@@ -115,11 +115,19 @@ then opens the Bindable approval page. Then run bindable gate status --agent 'My
 
 On the approval page, choose your agent and approve.
 
+The Gate is added to your client as `bindable`, or as `bindable-staging` when
+the env is staging, so both can sit side by side. If your client already has a
+server by that name, `--apply` says so and changes nothing: run `/mcp` in the
+client and choose it.
+
 | Client | Command |
 | --- | --- |
 | Claude Code | `claude mcp add --transport http --scope user bindable https://mcp.bindable-ai.com/mcp`, then start Claude Code, run `/mcp`, choose `bindable` and sign in |
 | Codex CLI (unconfirmed) | `codex mcp add bindable --url https://mcp.bindable-ai.com/mcp`, then `codex mcp login bindable` |
-| Gemini CLI (unconfirmed) | `gemini mcp add --transport http --scope user bindable https://mcp.bindable-ai.com/mcp` |
+| Gemini CLI (unconfirmed) | `gemini mcp add --transport http --scope user bindable https://mcp.bindable-ai.com/mcp`, then run `/mcp auth bindable` in Gemini CLI |
+
+On staging, each `bindable` above is `bindable-staging`, and the address is
+the one Bindable gives for its hosted MCP Gate.
 
 Codex CLI and Gemini CLI are unconfirmed: Bindable has not tested them yet.
 

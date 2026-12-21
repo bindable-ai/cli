@@ -300,7 +300,8 @@ def test_agent_show_unknown_names_agent_list(run: Any, registered: str) -> None:
 def test_agent_retire_asks_first(run: Any, registered: str, fake: Fake) -> None:
     unasked = run("--json", "agent", "retire", "Docs helper")
     assert unasked.code == errors.ACTION_NEEDED
-    assert f"bindable agent retire {registered} --yes" in unasked.json["error"]["message"]
+    assert "bindable agent retire 'Docs helper' --yes" in unasked.json["error"]["message"]
+    assert registered not in unasked.json["error"]["message"].split("To go on:")[1]
     declined = run("agent", "retire", "Docs helper", tty=True, stdin="n\n")
     assert declined.code == errors.ACTION_NEEDED
     assert fake.agents[registered]["state"] == "active"
@@ -354,7 +355,7 @@ def test_gate_connect_apply_runs_the_command(run: Any, registered: str) -> None:
     class Finished:
         returncode = 0
 
-    def runner(words: list[str], check: bool) -> Finished:
+    def runner(words: list[str], check: bool, **kw: Any) -> Finished:
         ran.append(words)
         return Finished()
 
@@ -369,7 +370,7 @@ def test_gate_connect_apply_stops_when_the_command_fails(run: Any, registered: s
         returncode = 2
 
     result = run("gate", "connect", "--client", "claude-code", "--apply",
-                 runner=lambda words, check: Failed())
+                 runner=lambda words, check, **kw: Failed())
     assert result.code == errors.ERROR
     assert "Run it yourself to see why: claude mcp add" in result.err
 
@@ -378,7 +379,7 @@ def test_gate_status(run: Any, registered: str, fake: Fake) -> None:
     before = run("gate", "status", "--agent", "Docs helper")
     assert "State:       not connected" in before.out
     assert "Tools:       none registered" in before.out
-    assert f"Next: bindable gate install --agent {registered}" in before.out
+    assert "Next: bindable gate install --agent 'Docs helper'" in before.out
     run("gate", "connect", "--client", "claude-code")
     fake.sign_in_from_client(registered)
     after = run("--json", "gate", "status")
@@ -545,24 +546,144 @@ def test_setup_prints_the_name_beside_the_agent_id_in_every_step(run: Any, fake:
     assert f"Agent: CLI Setup agent ({agent_id})" in result.out
 
 
+class Ran:
+    def __init__(self, code: int) -> None:
+        self.returncode = code
+
+
+def claude(has_server: bool, ran: list[list[str]]) -> Any:
+    """A stand-in for the claude command: ``mcp get`` answers whether the server exists."""
+    def runner(words: list[str], check: bool, **kw: Any) -> Ran:
+        ran.append(words)
+        if words[:3] == ["claude", "mcp", "get"]:
+            return Ran(0 if has_server else 1)
+        return Ran(0)
+    return runner
+
+
 def test_setup_apply_runs_the_client_command_then_stops(run: Any, fake: Fake) -> None:
     ran: list[list[str]] = []
-
-    class Finished:
-        returncode = 0
-
-    def runner(words: list[str], check: bool) -> Finished:
-        ran.append(words)
-        return Finished()
-
     result = run("--json", "setup", "--client", "claude-code", "--name", "Docs helper",
-                 "--apply", runner=runner)
+                 "--apply", runner=claude(False, ran))
     assert result.code == errors.ACTION_NEEDED
-    assert ran == [["claude", "mcp", "add", "--transport", "http", "--scope", "user",
+    assert ran == [["claude", "mcp", "get", "bindable"],
+                   ["claude", "mcp", "add", "--transport", "http", "--scope", "user",
                     "bindable", "https://mcp.bindable-ai.com/mcp"]]
     assert result.json["result"]["applied"] is True
     assert result.json["result"]["next"].startswith(
         "Next: start Claude Code, run /mcp, choose bindable and sign in;")
+
+
+# ---------------------------------------------------------------- server name per env
+
+
+@pytest.mark.parametrize(("env", "server"), [("production", "bindable"),
+                                             ("staging", "bindable-staging")])
+def test_the_claude_code_server_name_follows_the_env(env: str, server: str,
+                                                     run: Any, registered: str,
+                                                     monkeypatch: Any) -> None:
+    monkeypatch.setattr(config, "ENVS", {**config.ENVS, env: API})
+    result = run("--json", "--env", env, "gate", "connect", "--client", "claude-code", api=False)
+    assert result.code == errors.ACTION_NEEDED, result.out
+    shown = result.json["result"]
+    assert shown["server"] == server
+    assert shown["commands"] == [
+        f"claude mcp add --transport http --scope user {server} https://mcp.bindable-ai.com/mcp"]
+    assert shown["next"] == (
+        f"Next: start Claude Code, run /mcp, choose {server} and sign in; your browser then "
+        "opens the Bindable approval page. Then run bindable gate status --agent 'Docs helper'")
+
+
+def test_the_server_name_is_used_for_every_client_on_staging(run: Any, registered: str,
+                                                             monkeypatch: Any) -> None:
+    monkeypatch.setattr(config, "ENVS", {**config.ENVS, "staging": API})
+    codex = run("--json", "--env", "staging", "gate", "connect", "--client", "codex",
+                api=False).json["result"]
+    assert codex["commands"] == ["codex mcp add bindable-staging --url "
+                                 "https://mcp.bindable-ai.com/mcp",
+                                 "codex mcp login bindable-staging"]
+    gemini = run("--json", "--env", "staging", "gate", "connect", "--client", "gemini",
+                 api=False).json["result"]
+    assert " bindable-staging https://" in gemini["commands"][0]
+
+
+def test_apply_when_claude_code_already_has_the_server(run: Any, registered: str) -> None:
+    ran: list[list[str]] = []
+    result = run("gate", "connect", "--client", "claude-code", "--apply",
+                 runner=claude(True, ran))
+    assert result.code == errors.ACTION_NEEDED
+    assert ran == [["claude", "mcp", "get", "bindable"]]  # nothing added, nothing failed
+    assert ("Claude Code already has an MCP server named bindable, so nothing was added. "
+            "In Claude Code, run /mcp and choose bindable.") in result.out
+    assert result.out.splitlines()[-1].startswith("Next: start Claude Code, run /mcp")
+
+
+def test_apply_json_says_the_server_was_already_there(run: Any, registered: str) -> None:
+    result = run("--json", "gate", "connect", "--client", "claude-code", "--apply",
+                 runner=claude(True, []))
+    assert result.json["result"]["already_added"] is True
+    assert result.json["result"]["applied"] is False
+
+
+def test_printed_command_says_what_to_do_if_the_server_exists(run: Any, registered: str) -> None:
+    result = run("gate", "connect", "--client", "claude-code")
+    assert ("If Claude Code says bindable already exists, it is already added: skip the "
+            "command and run /mcp in Claude Code.") in result.out
+
+
+# ---------------------------------------------------------------- next lines by name
+
+
+def test_next_lines_name_the_agent_never_its_agent_id(run: Any, signed_in: Fake) -> None:
+    fake = signed_in
+    said: list[str] = []
+    created = run("agent", "create", "--name", "CLI UAT agent")
+    said.append(created.out + created.err)
+    agent_id = next(iter(fake.agents))
+    for argv in (["gate", "status"], ["gate", "install"], ["gate", "status"],
+                 ["gate", "connect", "--client", "claude-code"], ["status"],
+                 ["agent", "credential"], ["--json", "agent", "credential"],
+                 ["--json", "agent", "retire", "CLI UAT agent"],
+                 ["setup", "--client", "claude-code", "--name", "CLI UAT agent"]):
+        result = run(*argv)
+        said.append(result.out + result.err)
+    markers = ("Next:", "Run: bindable", "To go on:", "To replace it:", '"next":')
+    nexts = [line.split(marker, 1)[1] for text in said for line in text.splitlines()
+             for marker in markers if marker in line]
+    assert len(nexts) >= 8
+    for line in nexts:
+        assert agent_id not in line, line
+    assert any("--agent 'CLI UAT agent'" in line for line in nexts)
+
+
+# ---------------------------------------------------------------- the Gate's name
+
+
+def test_the_hosted_gate_is_always_the_bindable_mcp_gate(run: Any, registered: str,
+                                                         fake: Fake,
+                                                         monkeypatch: Any) -> None:
+    from tests import conftest
+
+    other = "Hosted gate, as the platform names it"
+    monkeypatch.setitem(conftest.RECORDED["hosted_gate"], "display_name", other)
+    shown = [run("gate", "install").out, run("gate", "status").out,
+             json.dumps(run("--json", "gate", "status").json),
+             json.dumps(run("--json", "agent", "list").json)]
+    for text in shown:
+        assert other not in text
+        assert "Bindable MCP Gate" in text
+    assert other not in run("agent", "list").out
+
+
+def test_the_wording_check_refuses_the_other_name_for_the_gate() -> None:
+    from release import wording
+
+    other = "Gate" + "way"  # spelled in two parts so this file passes the check
+    for text in (f"Bindable MCP {other}", other.lower(), f"mcp_{other.lower()}",
+                 f"{other}s"):
+        assert [h for h in wording.hits(text) if h[1] == "denied word"], text
+    assert not wording.hits("Bindable MCP Gate")
+
 
 
 def test_version_is_0_4_0() -> None:
