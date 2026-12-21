@@ -37,7 +37,10 @@ class Fake:
     """The API's state, and how the person in the browser behaves."""
 
     sign_in_offered: bool = True
-    sign_in_steps: list[str] = field(default_factory=lambda: ["pending", "signed_in"])
+    sign_in_link: bool = True
+    sign_in_started: dict[str, Any] | None = None
+    sign_in_steps: list[str] = field(default_factory=lambda: ["pending", "approved"])
+    registration_expires: bool = False
     accept_offered: bool = True
     accept_after: int = 1
     approve_after: int = 2
@@ -109,20 +112,44 @@ class Fake:
         if (method, path) == ("POST", "/v1/cli-sign-ins"):
             if not self.sign_in_offered:
                 return httpx.Response(404, json={"detail": "Not Found"})
-            return httpx.Response(201, json=recorded("cli_sign_in_started"))
-        if method == "POST" and path.startswith("/v1/cli-sign-ins/") and path.endswith("/token"):
+            started = self.sign_in_started or recorded("cli_sign_in_started")
+            if not self.sign_in_link:
+                started["link"] = None
+            return httpx.Response(201, json=started)
+        if (method, path) == ("POST", "/v1/cli-sign-ins/poll"):
+            if body.get("poll_token") != RECORDED["cli_sign_in_started"]["poll_token"]:
+                return _refusal(404, "cli_sign_in_not_found")
             step = self.sign_in_step()
-            if step in ("denied", "expired"):
-                return _refusal(410 if step == "expired" else 403, f"sign_in_{step}")
-            answer: dict[str, Any] = {"status": step}
-            if step == "signed_in":
-                answer.update(session_token=SESSION, expires_at="2026-12-31T00:00:00Z")
+            if step == "rate_limited":
+                refused = _refusal(429, "rate_limited")
+                refused.headers["Retry-After"] = "7"
+                return refused
+            answer: dict[str, Any] = {"state": step}
+            if step == "approved":
+                answer["session"] = {"session_token": SESSION,
+                                     "expires_at": "2999-12-31T00:00:00Z"}
             return httpx.Response(200, json=answer)
         if (method, path) == ("POST", "/v1/agent-registrations"):
             return self._open(body)
+        if method == "GET" and path.startswith("/v1/agent-registrations/"):
+            wanted = path.removeprefix("/v1/agent-registrations/")
+            found = [o for o in self.opened.values() if o["registration_id"] == wanted]
+            if not found:
+                return _refusal(404, "registration_not_found")
+            opened = found[0]
+            agent_id = opened["agent_id"]
+            if not self.registration_expires:
+                self.maybe_accept(agent_id)
+            read = recorded("registration_read")
+            read.update(registration_id=wanted, agent_id=agent_id,
+                        display_name=opened["display_name"])
+            if agent_id in self.agents:
+                read.update(state="accepted", accepted_at="2026-12-21T12:00:00Z")
+            elif self.registration_expires:
+                read["state"] = "expired"
+            return httpx.Response(200, json=read)
         if method == "GET" and path.startswith("/v1/agents/"):
             agent_id = path.removeprefix("/v1/agents/")
-            self.maybe_accept(agent_id)
             if agent_id not in self.agents:
                 return _refusal(404, "agent_not_found")
             agent = copy.deepcopy(self.agents[agent_id])
@@ -167,11 +194,13 @@ class Fake:
         known = [a for a, o in self.opened.items() if o["public_key"] == body["public_key"]]
         new = f"did:webvh:QmFake{len(self.opened) + 1}:api.fake.test:agents:a"
         agent_id = known[0] if known else new
+        number = list(self.opened).index(agent_id) + 1 if known else len(self.opened) + 1
         opened = recorded("registration_opened")
         opened.update(agent_id=agent_id, display_name=body["display_name"],
-                      public_key=body["public_key"])
+                      public_key=body["public_key"], registration_id=f"reg_{number}",
+                      accept_url=f"https://site.example/v1/agents/accept?registration=reg_{number}")
         if not self.accept_offered:
-            opened.pop("accept_url")
+            opened["accept_url"] = None
         self.opened[agent_id] = opened
         answer = {k: v for k, v in opened.items() if k != "public_key"}
         return httpx.Response(201, json=answer)
@@ -232,7 +261,8 @@ def fake() -> Iterator[Fake]:
 
 @pytest.fixture
 def run(fake: Fake) -> Any:
-    def go(*argv: str, stdin: str = "", tty: bool = False, wait: bool = True) -> Run:
+    def go(*argv: str, stdin: str = "", tty: bool = False, wait: bool = True,
+           slept: list[float] | None = None) -> Run:
         opened: list[str] = []
         out = Terminal() if tty else io.StringIO()
         err = io.StringIO()
@@ -240,6 +270,8 @@ def run(fake: Fake) -> Any:
 
         def sleep(seconds: float) -> None:
             now[0] += max(seconds, 1.0)
+            if slept is not None:
+                slept.append(seconds)
 
         options = Options(wait=wait, timeout=30, interval=1, sleep=sleep,
                           clock=lambda: now[0], opener=opened.append)

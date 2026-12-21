@@ -5,8 +5,10 @@
 The command line tool, in its own repository. The `bindable` package now
 carries only the tool.
 
-- `bindable login`: sign in through the browser, then the tool goes on.
-  While a new sign-up waits for approval, the tool says so and waits.
+- `bindable login`: prints a link and a confirmation code and opens the
+  browser; the person approves there and the tool keeps the session. A new
+  sign-up waiting for review is told to run `bindable login` again once
+  approved. A sign-in left waiting with `--no-wait` goes on at the next run.
 - `bindable agent register --name NAME`: the agent's key pair is made on this
   machine and only its public key is sent. Accountability is accepted in the
   browser.

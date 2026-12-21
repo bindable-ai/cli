@@ -54,6 +54,7 @@ def hand_off(
     url: str | None,
     check: Callable[[], Pending | Done[T]],
     extra: dict[str, object] | None = None,
+    note: str | None = None,
 ) -> T:
     """Show and open ``url`` for ``what``, then call ``check`` until it is done.
 
@@ -63,6 +64,8 @@ def hand_off(
     if url:
         out.say(f"{what}:")
         out.say(f"  {url}")
+        if note:
+            out.say(note)
         if options.open_browser:
             with contextlib.suppress(Exception):  # no browser is fine: the link is shown
                 options.opener(url)

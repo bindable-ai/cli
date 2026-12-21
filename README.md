@@ -7,14 +7,13 @@ tool to your agent's first tracked action, staying in the terminal except
 where a person has to act in the browser: signing in, accepting the terms,
 accepting accountability for the agent, and approving a client's connection.
 
-> **Not released yet.** Two steps need support from Bindable that is not live
-> yet: signing in from the terminal, and accepting a registration opened from
-> the terminal. Until it is, `bindable login` and `bindable agent register` say
-> so and stop. The other commands work today.
+> **Not released yet.** Signing in and registering an agent from the terminal
+> need a Bindable service that offers them. Where one does not, `bindable login`
+> says so and stops.
 
 ## Install
 
-Python 3.10 or later.
+Python 3.10 or newer.
 
 ```bash
 pipx install git+https://github.com/bindable-ai/cli
@@ -39,10 +38,13 @@ menu (arrow keys and Enter).
 bindable login
 ```
 
-Your browser opens on Bindable's sign-in page. Sign in or sign up there. A new
-account accepts the terms in the browser too. If your sign-up waits for
-approval, the tool says so and waits, and goes on once you are approved. You
-never type a password or a code into the terminal.
+The tool prints a link and a confirmation code, and opens the link in your
+browser. Sign in or sign up there, check that the page shows the same code,
+and approve. The tool waits, then keeps the session. The link works once and
+lasts 10 minutes. You never type a password or a code into the terminal.
+
+If you are new and your sign-up waits for review, the tool says so and stops.
+Once you are approved, run `bindable login` again.
 
 ## 2. Register an agent
 

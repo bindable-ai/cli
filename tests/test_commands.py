@@ -9,6 +9,7 @@ import stat
 from pathlib import Path
 from typing import Any
 
+import pytest
 from cryptography.hazmat.primitives import serialization
 
 from bindable import errors
@@ -18,38 +19,95 @@ from tests.conftest import API, Fake
 # ---------------------------------------------------------------- login
 
 
-def test_login_opens_the_browser_waits_and_keeps_the_session(run: Any, fake: Fake) -> None:
+POLL_TOKEN = "poll-token-from-the-fake-0123456789abcdefghij"  # noqa: S105 - a fake value
+LINK = "https://site.example/v1/cli/sign-in#token=link-token-from-the-fake"
+
+
+def _no_poll_token(result: Any) -> None:
+    assert POLL_TOKEN not in result.out + result.err
+
+
+def test_login_shows_link_and_code_waits_and_keeps_the_session(run: Any, fake: Fake) -> None:
     result = run("--json", "login")
-    assert result.code == errors.OK
+    assert result.code == errors.OK, result.out
     assert result.json["result"]["signed_in"] is True
     assert result.json["result"]["full_name"] == "Ada Example"
-    assert result.opened == ["https://site.example/sign-in?code=wxyz1234"]
+    assert result.opened == [LINK]
+    assert LINK in result.err and "Confirmation code: K7QM-2XPA" in result.err
     assert Store(API).get_secret("session") == "session-token-from-the-fake"
     assert "session-token-from-the-fake" not in result.out + result.err
+    _no_poll_token(result)
+    (started,) = fake.calls("POST", "/v1/cli-sign-ins")
+    assert started.content == b""
+    polls = fake.calls("POST", "/v1/cli-sign-ins/poll")
+    assert [json.loads(p.content) for p in polls] == [{"poll_token": POLL_TOKEN}] * 2
 
 
-def test_login_waits_through_signup_review_and_says_so(run: Any, fake: Fake) -> None:
-    fake.sign_in_steps = ["application_pending", "application_pending", "signed_in"]
+def test_login_waiting_for_approval_says_to_sign_in_again(run: Any, fake: Fake) -> None:
+    fake.sign_in_steps = ["pending", "waiting_for_approval"]
     result = run("login")
-    assert result.code == errors.OK
-    assert "waiting for approval" in result.out
-    assert "Signed in as Ada Example." in result.out
-
-
-def test_login_without_waiting_stops_with_the_link(run: Any, fake: Fake) -> None:
-    fake.sign_in_steps = ["application_pending"]
-    result = run("--json", "--no-wait", "login")
     assert result.code == errors.WAITING
-    error = result.json["error"]
-    assert error["step"] == "sign_in" and error["status"] == "application_pending"
-    assert error["url"].startswith("https://site.example/")
+    assert "waiting for review" in result.err and "run: bindable login" in result.err
+    _no_poll_token(result)
+    again = run("--json", "--no-wait", "login")
+    assert len(fake.calls("POST", "/v1/cli-sign-ins")) == 2  # a new sign-in, as told
+    _no_poll_token(again)
 
 
-def test_login_refused_when_the_person_says_no(run: Any, fake: Fake) -> None:
-    fake.sign_in_steps = ["denied"]
+def test_login_without_waiting_stops_with_link_and_code_then_resumes(run: Any,
+                                                                      fake: Fake) -> None:
+    fake.sign_in_steps = ["pending", "approved"]
+    first = run("--json", "--no-wait", "login")
+    assert first.code == errors.WAITING
+    error = first.json["error"]
+    assert error["step"] == "sign_in" and error["status"] == "pending"
+    assert error["url"] == LINK and error["confirmation_code"] == "K7QM-2XPA"
+    _no_poll_token(first)
+    second = run("--json", "login")
+    assert second.code == errors.OK
+    assert len(fake.calls("POST", "/v1/cli-sign-ins")) == 1  # the same sign-in went on
+
+
+@pytest.mark.parametrize(("state", "code"), [
+    ("denied", "sign_in_denied"), ("expired", "sign_in_expired"), ("used", "sign_in_used"),
+])
+def test_login_ends_on_each_final_state(state: str, code: str, run: Any, fake: Fake) -> None:
+    fake.sign_in_steps = ["pending", state]
     result = run("--json", "login")
     assert result.code == errors.REFUSED
-    assert result.json["error"]["code"] == "sign_in_denied"
+    assert result.json["error"]["code"] == code
+    _no_poll_token(result)
+    assert Store(API).get_secret("session") is None
+
+
+def test_login_waits_retry_after_when_polled_too_soon(run: Any, fake: Fake) -> None:
+    fake.sign_in_steps = ["rate_limited", "approved"]
+    slept: list[float] = []
+    result = run("--json", "login", slept=slept)
+    assert result.code == errors.OK
+    assert 7.0 in slept
+
+
+def test_login_with_no_link_says_so_without_a_traceback(run: Any, fake: Fake) -> None:
+    fake.sign_in_link = False
+    result = run("login")
+    assert result.code == errors.REFUSED
+    assert "gave no sign-in link" in result.err
+    assert "Traceback" not in result.out + result.err
+    assert not fake.calls("POST", "/v1/cli-sign-ins/poll")
+
+
+def test_an_unexpected_answer_never_shows_a_traceback(run: Any, fake: Fake) -> None:
+    from tests.conftest import recorded
+
+    started = recorded("cli_sign_in_started")
+    started["interval"] = "soon"
+    fake.sign_in_started = started
+    result = run("login")
+    assert result.code == errors.REFUSED
+    assert "Something unexpected happened" in result.err
+    assert "Traceback" not in result.out + result.err
+    _no_poll_token(result)
 
 
 def test_login_where_the_service_has_no_terminal_sign_in(run: Any, fake: Fake) -> None:
@@ -80,7 +138,7 @@ def test_register_sends_only_the_public_key_and_waits_for_acceptance(
     result = run("--json", "agent", "register", "--name", "Docs helper")
     assert result.code == errors.OK, result.out
     agent_id = result.json["result"]["agent_id"]
-    assert result.opened[-1] == "https://site.example/agents/accept?registration=reg_1"
+    assert result.opened[-1] == "https://site.example/v1/agents/accept?registration=reg_1"
     (sent,) = signed_in.calls("POST", "/v1/agent-registrations")
     body = json.loads(sent.content)
     assert set(body) == {"display_name", "public_key"}
@@ -128,6 +186,14 @@ def test_register_refused_by_bindable(run: Any, signed_in: Fake) -> None:
     assert result.code == errors.REFUSED
     assert result.json["error"] == {"code": "plan_limit", "message": "No room in the plan.",
                                     "request_id": "req_9", "status": 403}
+
+
+def test_register_ends_when_the_registration_expires(run: Any, signed_in: Fake) -> None:
+    signed_in.registration_expires = True
+    result = run("--json", "agent", "register", "--name", "Docs helper")
+    assert result.code == errors.REFUSED
+    assert result.json["error"]["code"] == "registration_expired"
+    assert not signed_in.agents
 
 
 def test_register_where_no_accept_page_is_named(run: Any, signed_in: Fake) -> None:
@@ -344,7 +410,7 @@ def test_setup_runs_every_step_in_order(run: Any, fake: Fake) -> None:
 
 def test_setup_resumes_where_it_stopped(run: Any, fake: Fake) -> None:
     fake.accept_after = 3
-    fake.sign_in_steps = ["signed_in"]
+    fake.sign_in_steps = ["approved"]
     first = run("--json", "--no-wait", "setup", "--name", "Docs helper", "--client", "codex")
     assert first.code == errors.WAITING
     assert first.json["error"]["step"] == "accept_accountability"

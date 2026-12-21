@@ -1,5 +1,5 @@
 {
-  "_about": "Answers of the Bindable API as the fake replays them. 'status' is a recording of the public GET /v1/status on 2026-12-17 (release 0.19.1). The others follow the shapes in the published API description, with made-up values. 'cli_sign_in_started' and the 'accept_url' of 'registration_opened' are proposed: Bindable 0.19.1 does not offer them yet.",
+  "_about": "Answers of the Bindable API as the fake replays them. 'status' is a recording of the public GET /v1/status on 2026-12-17. The others follow the shapes in the published API description and the terminal sign-in contract, with made-up values.",
   "status": {
     "landscape": "production",
     "region": "Central US",
@@ -25,11 +25,12 @@
     ]
   },
   "cli_sign_in_started": {
-    "sign_in_id": "si_1",
-    "browser_url": "https://site.example/sign-in?code=wxyz1234",
-    "poll_token": "poll_secret_1",
-    "interval": 2,
-    "expires_at": "2026-12-17T23:55:00Z"
+    "sign_in_id": "3f1c0000-0000-4000-8000-000000000001",
+    "link": "https://site.example/v1/cli/sign-in#token=link-token-from-the-fake",
+    "poll_token": "poll-token-from-the-fake-0123456789abcdefghij",
+    "confirmation_code": "K7QM-2XPA",
+    "expires_at": "2999-12-17T14:10:00Z",
+    "interval": 5
   },
   "registration_opened": {
     "registration_id": "reg_1",
@@ -37,7 +38,7 @@
     "did_web": "did:web:api.bindable-ai.com:agents:a1",
     "display_name": "",
     "expires_at": "2026-12-18T23:41:00Z",
-    "accept_url": "https://site.example/agents/accept?registration=reg_1"
+    "accept_url": "https://site.example/v1/agents/accept?registration=reg_1"
   },
   "agent": {
     "agent_id": "",
@@ -123,5 +124,14 @@
     "code": "record_malformed",
     "message": "Example refusal message.",
     "request_id": "req_test_1"
+  },
+  "registration_read": {
+    "registration_id": "reg_1",
+    "state": "open",
+    "agent_id": "",
+    "did_web": "did:web:api.bindable-ai.com:agents:a1",
+    "display_name": "",
+    "expires_at": "2999-12-18T14:00:00Z",
+    "accepted_at": null
   }
 }

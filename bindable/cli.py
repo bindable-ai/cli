@@ -145,6 +145,11 @@ def main(
     except KeyboardInterrupt:
         return out.failed(Stop("Stopped. Run the same command again to go on.",
                                code="interrupted"))
+    except Exception as failed:  # a person never sees a traceback
+        return out.failed(Stop(
+            f"Something unexpected happened ({type(failed).__name__}). Nothing secret was "
+            "printed. Run the command again; if it happens again, report it with "
+            "bindable --version.", code="unexpected"))
     finally:
         api.close()
 

@@ -10,14 +10,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 
 from . import errors
-from ._version import __version__
 from .api import HOSTED_MCP_GATE, Api, path
-from .errors import NotConfirmed, NotSignedIn, Refused, Stop, Usage
+from .errors import NotConfirmed, NotSignedIn, Refused, Stop, Usage, Waiting
 from .handoff import Done, Options, Pending, hand_off
 from .keys import new_key_pair, public_key_of
 from .output import Output
@@ -126,22 +126,79 @@ def _signed_in(ctx: Context) -> dict[str, Any] | None:
 # ---------------------------------------------------------------- login
 
 
+SIGN_IN_IN_PROGRESS = "sign-in in progress"
+
+
 def login(ctx: Context, *, again: bool = False) -> Result:
     """Sign in through the browser and keep the session on this machine.
 
-    To confirm: the terminal sign-in calls (``POST /v1/cli-sign-ins`` and
-    ``POST /v1/cli-sign-ins/{id}/token``) are proposed shapes. Bindable 0.19.1
-    does not offer them, and the tool says so.
+    The tool starts a sign-in (``POST /v1/cli-sign-ins``), shows the link and
+    a confirmation code, and polls (``POST /v1/cli-sign-ins/poll``) until the
+    person approves or declines in the browser. The poll token is kept with
+    the secrets, so ``--no-wait`` and a second run go on with the same sign-in.
+    It is never printed.
     """
     if not again:
         me = _signed_in(ctx)
         if me is not None:
             return _signed_in_result(ctx, me, already=True)
+    started = _sign_in_in_progress(ctx) or _start_sign_in(ctx)
+    poll_token = str(started["poll_token"])
+    ctx.wait.interval = float(started.get("interval") or ctx.wait.interval)
+
+    def check() -> Pending | Done[dict[str, Any]]:
+        try:
+            answer = ctx.api.call("POST", "/v1/cli-sign-ins/poll", signed_in=False,
+                                  body={"poll_token": poll_token}) or {}
+        except Refused as refused:
+            if refused.status == 429:
+                ctx.wait.sleep(refused.retry_after or ctx.wait.interval)
+                return Pending("pending")
+            _end_sign_in(ctx)
+            if refused.code == "cli_sign_in_not_found":
+                raise Refused("Bindable does not know this sign-in any more. "
+                              "Run: bindable login", code=refused.code,
+                              status=refused.status, request_id=refused.request_id) from None
+            raise
+        state = answer.get("state")
+        session = answer.get("session")
+        if state == "pending":
+            return Pending("pending")
+        _end_sign_in(ctx)
+        if state == "approved" and isinstance(session, dict) and session.get("session_token"):
+            return Done(session)
+        if state == "waiting_for_approval":
+            raise Waiting("Your sign-up is waiting for review by Bindable. Once it is "
+                          "approved, run: bindable login",
+                          step="sign_in", status="waiting_for_approval")
+        endings = {
+            "denied": "Sign-in was declined in the browser. Nothing was changed.",
+            "expired": "The sign-in link expired before it was approved. Run: bindable login",
+            "used": "This sign-in was already used. Run: bindable login",
+        }
+        raise Refused(endings.get(str(state), f"Bindable answered the sign-in with {state!r}. "
+                                              "Run: bindable login"),
+                      code=f"sign_in_{state}" if state in endings else "sign_in_unexpected",
+                      status=200)
+
+    session = hand_off(
+        ctx.out, ctx.wait, step="sign_in", what="Open this link to sign in to Bindable",
+        url=str(started["link"]), check=check,
+        note=(f"Confirmation code: {started.get('confirmation_code')}\n"
+              "Check that the page in your browser shows the same code. If it does not, "
+              "choose Deny."),
+        extra={"confirmation_code": started.get("confirmation_code"),
+               "expires_at": started.get("expires_at")},
+    )
+    ctx.store.set_secret("session", str(session["session_token"]))
+    ctx.api.session = str(session["session_token"])
+    me = ctx.api.call("GET", "/v1/me", session_only=True) or {}
+    return _signed_in_result(ctx, me, already=False)
+
+
+def _start_sign_in(ctx: Context) -> dict[str, Any]:
     try:
-        started = ctx.api.call(
-            "POST", "/v1/cli-sign-ins", signed_in=False, idempotent=True,
-            body={"client": "bindable", "client_version": __version__},
-        ) or {}
+        started = ctx.api.call("POST", "/v1/cli-sign-ins", signed_in=False) or {}
     except Refused as refused:
         if refused.status in (404, 405):
             raise Refused(
@@ -149,35 +206,47 @@ def login(ctx: Context, *, again: bool = False) -> Result:
                 "Sign in on the Developers site instead.",
                 code="cli_sign_in_unavailable", status=refused.status,
             ) from None
+        if refused.status == 429:
+            seconds = refused.retry_after
+            wait = f" Try again in {int(seconds)} seconds." if seconds else ""
+            raise Refused("Too many sign-ins were started from this address." + wait,
+                          code="rate_limited", status=429, request_id=refused.request_id,
+                          retry_after=refused.retry_after) from None
         raise
-    sign_in_id = str(started["sign_in_id"])
-    poll_token = str(started["poll_token"])
-    ctx.wait.interval = float(started.get("interval") or ctx.wait.interval)
+    if not started.get("poll_token"):
+        raise Refused("Bindable did not start a sign-in. Run: bindable login",
+                      code="sign_in_not_started", status=201)
+    if not started.get("link"):
+        raise Refused(
+            "This Bindable service gave no sign-in link, so the command line cannot sign "
+            "you in here. Sign in on the Developers site instead, or contact Bindable.",
+            code="sign_in_link_missing", status=201,
+        )
+    kept = {k: started.get(k) for k in
+            ("link", "poll_token", "confirmation_code", "expires_at", "interval")}
+    ctx.store.set_secret(SIGN_IN_IN_PROGRESS, json.dumps(kept))
+    return kept
 
-    def check() -> Pending | Done[dict[str, Any]]:
-        answer = ctx.api.call(
-            "POST", path("/v1/cli-sign-ins/{}/token", sign_in_id),
-            body={"poll_token": poll_token}, signed_in=False,
-        ) or {}
-        status = answer.get("status")
-        if status == "signed_in" and answer.get("session_token"):
-            return Done(answer)
-        if status == "application_pending":
-            return Pending("application_pending",
-                           "Your sign-up is waiting for approval by Bindable. This keeps "
-                           "waiting, and goes on as soon as you are approved.")
-        if status == "terms_pending":
-            return Pending("terms_pending", "Accept the terms in your browser to go on.")
-        return Pending(str(status or "pending"))
 
-    signed = hand_off(
-        ctx.out, ctx.wait, step="sign_in", what="Sign in to Bindable in your browser",
-        url=str(started["browser_url"]), check=check,
-    )
-    ctx.store.set_secret("session", str(signed["session_token"]))
-    ctx.api.session = str(signed["session_token"])
-    me = ctx.api.call("GET", "/v1/me") or {}
-    return _signed_in_result(ctx, me, already=False)
+def _sign_in_in_progress(ctx: Context) -> dict[str, Any] | None:
+    """A sign-in started earlier on this machine that may still be approved."""
+    raw = ctx.store.get_secret(SIGN_IN_IN_PROGRESS)
+    if not raw:
+        return None
+    try:
+        kept = json.loads(raw)
+        ends = datetime.fromisoformat(str(kept["expires_at"]).replace("Z", "+00:00"))
+    except (ValueError, KeyError, TypeError):
+        _end_sign_in(ctx)
+        return None
+    if not kept.get("poll_token") or not kept.get("link") or ends <= datetime.now(timezone.utc):
+        _end_sign_in(ctx)
+        return None
+    return dict(kept)
+
+
+def _end_sign_in(ctx: Context) -> None:
+    ctx.store.delete_secret(SIGN_IN_IN_PROGRESS)
 
 
 def _signed_in_result(ctx: Context, me: dict[str, Any], *, already: bool) -> Result:
@@ -213,8 +282,8 @@ def agent_register(ctx: Context, *, name: str) -> Result:
     the person accepts Principal accountability in the browser.
 
     The page to accept on is the one Bindable names in ``accept_url`` when the
-    registration opens. To confirm: ``accept_url`` is a proposed field;
-    Bindable 0.19.1 does not return it yet, and the tool says so.
+    registration opens. The tool polls the registration
+    (``GET /v1/agent-registrations/{id}``) until it is accepted or expires.
     """
     name = name.strip()
     if not name:
@@ -225,10 +294,11 @@ def agent_register(ctx: Context, *, name: str) -> Result:
     earlier = waiting.get(name) if isinstance(waiting.get(name), dict) else None
 
     if earlier:
-        registered = ctx.api.call("GET", path("/v1/agents/{}", earlier["agent_id"]),
-                                  missing_is_none=True, session_only=True)
-        if registered is not None:
-            return _registered(ctx, registered)
+        read = ctx.api.call("GET", path("/v1/agent-registrations/{}",
+                                        str(earlier["registration_id"])),
+                            missing_is_none=True, session_only=True)
+        if read is not None and read.get("state") == "accepted":
+            return _registered(ctx, _agent_after_acceptance(ctx, read))
 
     private = ctx.store.get_secret(_agent_key(earlier["agent_id"])) if earlier else None
     if private:
@@ -258,11 +328,22 @@ def agent_register(ctx: Context, *, name: str) -> Result:
     ctx.out.say(f"Agent ID for {name}: {agent_id}")
 
     def check() -> Pending | Done[dict[str, Any]]:
-        agent = ctx.api.call("GET", path("/v1/agents/{}", agent_id), missing_is_none=True,
-                             session_only=True)
-        if agent is None:
-            return Pending("waiting_for_acceptance")
-        return Done(agent)
+        try:
+            read = ctx.api.call("GET", path("/v1/agent-registrations/{}", registration_id),
+                                session_only=True) or {}
+        except Refused as refused:
+            if refused.status == 429:
+                ctx.wait.sleep(refused.retry_after or ctx.wait.interval)
+                return Pending("waiting_for_acceptance")
+            raise
+        if read.get("state") == "accepted":
+            return Done(_agent_after_acceptance(ctx, read))
+        if read.get("state") == "expired":
+            _forget_registration(ctx, name)
+            raise Refused("The registration expired before it was accepted. Nothing was "
+                          "registered. Run the command again.",
+                          code="registration_expired", status=200)
+        return Pending("waiting_for_acceptance")
 
     agent = hand_off(
         ctx.out, ctx.wait, step="accept_accountability",
@@ -273,6 +354,22 @@ def agent_register(ctx: Context, *, name: str) -> Result:
                "expires_at": opened.get("expires_at")},
     )
     return _registered(ctx, agent)
+
+
+def _agent_after_acceptance(ctx: Context, read: dict[str, Any]) -> dict[str, Any]:
+    agent_id = str(read["agent_id"])
+    agent = ctx.api.call("GET", path("/v1/agents/{}", agent_id), missing_is_none=True,
+                         session_only=True)
+    return agent or {"agent_id": agent_id, "did_web": read.get("did_web"),
+                     "display_name": read.get("display_name"), "state": "active"}
+
+
+def _forget_registration(ctx: Context, name: str) -> None:
+    state = ctx.state()
+    waiting = dict(state.get("registrations") or {})
+    waiting.pop(name, None)
+    state["registrations"] = waiting
+    ctx.store.save_state(state)
 
 
 def _registered(ctx: Context, agent: dict[str, Any]) -> Result:

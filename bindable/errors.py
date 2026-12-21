@@ -47,11 +47,14 @@ class Refused(Stop):
     """Bindable answered with a refusal."""
 
     def __init__(
-        self, message: str, *, code: str, status: int, request_id: str | None = None
+        self, message: str, *, code: str, status: int, request_id: str | None = None,
+        retry_after: float | None = None,
     ) -> None:
-        super().__init__(message, code=code, status=status, request_id=request_id)
+        super().__init__(message, code=code, status=status, request_id=request_id,
+                         retry_after=retry_after)
         self.status = status
         self.request_id = request_id
+        self.retry_after = retry_after
 
 
 class Usage(Stop):

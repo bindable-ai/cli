@@ -120,4 +120,14 @@ def _refusal(response: httpx.Response, signed_in: bool) -> Exception:
             f"{message} The session on this machine is no longer accepted. Run: bindable login"
         )
     return Refused(message, code=code, status=response.status_code,
-                   request_id=str(request_id) if request_id else None)
+                   request_id=str(request_id) if request_id else None,
+                   retry_after=_retry_after(response))
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    """Seconds to wait, from a ``Retry-After`` header given in seconds."""
+    value = response.headers.get("Retry-After", "").strip()
+    try:
+        return max(0.0, float(value)) if value else None
+    except ValueError:
+        return None
