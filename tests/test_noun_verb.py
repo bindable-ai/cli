@@ -685,6 +685,23 @@ def test_next_lines_name_the_agent_never_its_agent_id(run: Any, signed_in: Fake)
     assert any("--agent 'CLI UAT agent'" in line for line in nexts)
 
 
+# ---------------------------------------------------------------- mode
+
+
+@pytest.mark.parametrize(("platform", "shown", "key"), [("observe", "Tracking", "tracking"),
+                                                       ("control", "Control", "control")])
+def test_agent_show_prints_tracking_or_control(platform: str, shown: str, key: str,
+                                               run: Any, registered: str, fake: Fake) -> None:
+    fake.agents[registered]["mode"] = platform
+    human = run("agent", "show", "Docs helper").out
+    assert f"Mode:       {shown}" in human
+    data = run("--json", "agent", "show", "Docs helper")
+    assert data.json["result"]["mode"] == key
+    everything = human + data.out + run("status").out + run("--json", "status").out
+    assert "observe" not in everything.lower()
+    assert f"Mode: {shown}" in run("status").out
+
+
 # ---------------------------------------------------------------- the Gate's name
 
 

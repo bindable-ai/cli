@@ -20,6 +20,8 @@
 - `bindable gate status` shows the clients in its state: `Gate installed, no
   client`, or `connected (Claude Code, Codex)`. The separate clients line is
   gone.
+- `bindable agent show` and `bindable status` print the mode as Tracking or
+  Control; `--json` gives `tracking` or `control`.
 
 ## 0.3.0 (not released)
 

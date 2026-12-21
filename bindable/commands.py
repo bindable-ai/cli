@@ -168,6 +168,24 @@ def server_name(env: str) -> str:
     return SERVER_NAMES.get(env, "bindable")
 
 
+# The agent's mode as the website names it. The platform's own value for
+# Tracking is never printed.
+MODES = {"observe": "Tracking", "control": "Control"}
+
+
+def mode_name(mode: Any) -> str | None:
+    """Tracking or Control, as people read it."""
+    if not mode:
+        return None
+    return MODES.get(str(mode), str(mode).capitalize())
+
+
+def mode_key(mode: Any) -> str | None:
+    """tracking or control, for --json."""
+    name = mode_name(mode)
+    return name.lower() if name else None
+
+
 def gate_name(gate: dict[str, Any] | None) -> str | None:
     """A Gate's name as printed: the hosted one is always the Bindable MCP Gate."""
     if not gate:
@@ -826,7 +844,7 @@ def status(ctx: Context) -> Result:
         lines.append("Not signed in; using the developer API key in BINDABLE_API_KEY.")
     agents = [a for a in _pages(ctx, "/v1/agents", "agents") if a.get("state") != "retired"]
     result["agents"] = [{"agent_id": a.get("agent_id"), "display_name": a.get("display_name"),
-                         "mode": a.get("mode")} for a in agents]
+                         "mode": mode_key(a.get("mode"))} for a in agents]
     current = state.get("current_agent")
     if current not in {a.get("agent_id") for a in agents}:
         current = agents[0]["agent_id"] if len(agents) == 1 else None
@@ -847,13 +865,14 @@ def status(ctx: Context) -> Result:
         held = detail.get("credential")
         result["agent"] = {
             "agent_id": current, "display_name": detail.get("display_name"),
-            "mode": detail.get("mode"), "hosted_mcp_gate": hosted,
+            "mode": mode_key(detail.get("mode")), "hosted_mcp_gate": hosted,
             "connected_apps": connected,
             "credential": bool(isinstance(held, dict) and not held.get("revoked_at")),
             "credential_on_this_machine": ctx.store.get_secret(_credential_key(str(current)))
             is not None,
         }
-        lines.append(f"Agent: {detail.get('display_name')} ({current}), {detail.get('mode')} mode")
+        lines.append(f"Agent: {label(detail.get('display_name'), str(current))}, "
+                     f"Mode: {mode_name(detail.get('mode')) or '?'}")
         lines.append(f"Hosted MCP Gate: {'connected' if hosted else 'not connected'}")
         lines.append(f"Apps signed in: {', '.join(str(c) for c in connected) or 'none'}")
         as_arg = _as_argument(detail.get("display_name"), str(current))
@@ -1057,12 +1076,11 @@ def agent_show(ctx: Context, *, agent: str) -> Result:
     """One agent, by Agent ID or name."""
     agent_id = str(_agent_by_id_or_name(ctx, agent)["agent_id"])
     detail = ctx.api.call("GET", path("/v1/agents/{}", agent_id)) or {}
-    gates = [str(g.get("display_name")) for g in detail.get("gates") or []
-             if isinstance(g, dict)]
+    gates = [str(gate_name(g)) for g in detail.get("gates") or [] if isinstance(g, dict)]
     held = detail.get("credential")
     credential = bool(isinstance(held, dict) and not held.get("revoked_at"))
     result = {"agent_id": agent_id, "name": detail.get("display_name"),
-              "state": detail.get("state"), "mode": detail.get("mode"),
+              "state": detail.get("state"), "mode": mode_key(detail.get("mode")),
               "did_web": detail.get("did_web"), "gates": gates, "credential": credential,
               "public": detail.get("public"), "created_at": detail.get("created_at"),
               "private_key_on_this_machine":
@@ -1071,7 +1089,7 @@ def agent_show(ctx: Context, *, agent: str) -> Result:
              f"Agent ID:   {agent_id}",
              f"Web name:   {result['did_web']}",
              f"State:      {result['state']}",
-             f"Mode:       {result['mode']}",
+             f"Mode:       {mode_name(detail.get('mode')) or '?'}",
              f"Gate:       {', '.join(gates) or 'none'}",
              f"Credential: {'yes' if credential else 'no'}",
              f"Created:    {result['created_at']}",
