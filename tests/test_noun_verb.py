@@ -1,0 +1,517 @@
+"""The command tree: noun then verb, help with an example, the env, the new
+commands, and the rules that hold everywhere."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from bindable import cli, config, errors
+from bindable.handoff import Options, Pending, hand_off
+from bindable.output import Output
+from bindable.store import Store
+from tests.conftest import API, Fake, Terminal
+
+UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
+LEAVES = [c.words for c in cli.COMMANDS]
+
+
+# ---------------------------------------------------------------- help
+
+
+@pytest.mark.parametrize("words", LEAVES)
+def test_every_command_has_help_with_its_purpose_and_one_example(
+        words: str, capsys: Any) -> None:
+    command = cli.BY_WORDS[words]
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([*words.split(), "--help"])
+    assert stopped.value.code == 0
+    text = capsys.readouterr().out
+    assert f"{command.purpose}." in text
+    assert text.count("Example:") == 1
+    assert f"Example:\n  {command.example}" in text
+    assert command.example.startswith(f"bindable {words}")
+
+
+def test_top_help_lists_every_command_by_group_with_an_example(run: Any) -> None:
+    result = run("--help")
+    assert result.code == errors.OK
+    text = result.out
+    positions = [text.index(f"{title}:") for title in ("Auth", "Agents", "Gate", "Receipts",
+                                                        "Config")]
+    assert positions == sorted(positions)
+    for command in cli.COMMANDS:
+        assert f"  {command.words:<18} {command.purpose}" in text
+        if command.alias_of is None:
+            assert f"$ {command.example}" in text
+    assert "Exit codes: 0 ok, 1 error, 3 action needed, 5 not signed in." in text
+
+
+def test_a_group_alone_lists_its_commands(run: Any, capsys: Any) -> None:
+    with pytest.raises(SystemExit):
+        run("agent")
+    text = capsys.readouterr().out
+    for verb in ("list", "create", "show", "retire", "credential"):
+        assert f"agent {verb}" in text
+
+
+def test_a_wrong_command_exits_1_and_names_the_help(run: Any) -> None:
+    result = run("agent", "frob")
+    assert result.code == errors.ERROR
+    assert "Run: bindable agent --help" in result.err
+    as_json = run("--json", "bogus")
+    assert as_json.json["error"]["code"] == "usage"
+
+
+def test_the_banner_is_coloured_only_on_a_terminal(monkeypatch: Any) -> None:
+    from bindable.banner import BLUE, banner
+
+    assert BLUE not in banner(io.StringIO())
+    assert BLUE in banner(Terminal())
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert BLUE not in banner(Terminal())
+
+
+# ---------------------------------------------------------------- aliases
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    (["login"], ["auth", "login"]),
+    (["logout"], ["auth", "logout"]),
+])
+def test_the_earlier_names_still_work(old: list[str], new: list[str], run: Any) -> None:
+    first = run("--json", *old)
+    assert first.code == errors.OK
+    assert first.json["command"] == " ".join(new)
+
+
+def test_agent_register_is_agent_create(run: Any, signed_in: Fake) -> None:
+    result = run("--json", "agent", "register", "--name", "Docs helper")
+    assert result.code == errors.OK
+    assert result.json["command"] == "agent create"
+    assert result.json["result"]["agent_id"].startswith("did:")
+
+
+def test_verify_is_receipt_verify(run: Any, fake: Fake) -> None:
+    old = run("--json", "verify", "-", stdin="{}")
+    new = run("--json", "receipt", "verify", "-", stdin="{}")
+    assert old.code == new.code == errors.OK
+    assert old.json["command"] == new.json["command"] == "receipt verify"
+
+
+# ---------------------------------------------------------------- config and env
+
+
+def test_the_default_env_is_production(run: Any) -> None:
+    result = run("--json", "config", "show", api=False)
+    assert result.json["result"]["env"] == "production"
+    assert result.json["api"] == config.ENVS["production"]
+    assert result.json["result"]["chosen_by"] == "default"
+
+
+def test_config_set_env_is_saved_in_the_user_config_folder(run: Any, tmp_path: Path) -> None:
+    saved = run("config", "set", "env", "staging", api=False)
+    assert saved.code == errors.OK
+    assert "Env set to staging" in saved.out and "Next: bindable auth login" in saved.out
+    assert json.loads((tmp_path / "config" / "config.json").read_text()) == {"env": "staging"}
+    shown = run("--json", "config", "show", api=False)
+    assert shown.json["env"] == "staging" and shown.json["result"]["chosen_by"] == "config"
+    assert shown.json["api"] == config.ENVS["staging"]
+
+
+def test_env_overrides_once(run: Any) -> None:
+    run("config", "set", "env", "staging", api=False)
+    once = run("--json", "--env", "production", "config", "show", api=False)
+    assert once.json["env"] == "production" and once.json["result"]["chosen_by"] == "--env"
+    after = run("--json", "config", "show", api=False)
+    assert after.json["env"] == "staging"
+
+
+def test_the_api_url_variable_still_works(run: Any, monkeypatch: Any) -> None:
+    run("config", "set", "env", "production", api=False)
+    monkeypatch.setenv("BINDABLE_API_URL", config.ENVS["staging"] + "/")
+    shown = run("--json", "config", "show", api=False)
+    assert shown.json["env"] == "staging"
+    assert shown.json["result"]["chosen_by"] == "BINDABLE_API_URL"
+    noted = run("config", "set", "env", "production", api=False)
+    assert "BINDABLE_API_URL is set" in noted.out
+
+
+def test_an_unknown_env_is_refused_with_the_next_command(run: Any) -> None:
+    result = run("config", "set", "env", "moon", api=False)
+    assert result.code == errors.ERROR
+    assert "bindable config set env production|staging" in result.err
+
+
+def test_api_and_env_together_are_refused(run: Any) -> None:
+    result = run("--json", "--env", "staging", "status")  # run adds --api
+    assert result.code == errors.ERROR
+    assert result.json["error"]["code"] == "api_and_env"
+
+
+def test_status_and_whoami_say_the_env(run: Any, signed_in: Fake) -> None:
+    for argv in (["status"], ["whoami"], ["auth", "status"]):
+        assert "Env: custom (https://api.fake.test)" in run(*argv).out
+    assert run("--json", "status").json["result"]["env"] == "custom"
+
+
+# ---------------------------------------------------------------- auth
+
+
+def test_auth_status_signed_out_exits_5_and_names_login(run: Any) -> None:
+    result = run("--json", "auth", "status")
+    assert result.code == errors.NOT_SIGNED_IN
+    assert result.json["result"]["signed_in"] is False
+    plain = run("auth", "status")
+    assert "Not signed in. Run: bindable auth login" in plain.out
+
+
+def test_auth_status_signed_in(run: Any, signed_in: Fake) -> None:
+    result = run("auth", "status")
+    assert result.code == errors.OK
+    assert "Signed in as Ada Example (ada@example.com)." in result.out
+
+
+def test_auth_logout_clears_the_session(run: Any, signed_in: Fake) -> None:
+    assert Store(API).get_secret("session")
+    assert run("auth", "logout").code == errors.OK
+    assert Store(API).get_secret("session") is None
+    assert run("whoami").code == errors.NOT_SIGNED_IN
+
+
+def test_whoami(run: Any, signed_in: Fake) -> None:
+    result = run("--json", "whoami")
+    assert result.code == errors.OK
+    assert result.json["result"]["email"] == "ada@example.com"
+    assert result.json["env"] == "custom"
+
+
+def test_whoami_signed_out(run: Any) -> None:
+    result = run("whoami")
+    assert result.code == errors.NOT_SIGNED_IN
+    assert "Run: bindable auth login" in result.err
+
+
+# ---------------------------------------------------------------- doctor
+
+
+def test_doctor_all_good(run: Any, signed_in: Fake) -> None:
+    result = run("--json", "doctor")
+    assert result.code == errors.OK, result.out
+    checks = {c["check"]: c for c in result.json["result"]["checks"]}
+    assert list(checks) == ["python", "keyring", "env", "api", "signed in"]
+    assert all(c["ok"] for c in checks.values())
+    assert checks["python"]["detail"].startswith("Python 3.")
+
+
+def test_doctor_signed_out_gives_the_fix(run: Any) -> None:
+    result = run("doctor")
+    assert result.code == errors.ERROR
+    assert "!! signed in" in result.out
+    assert "fix: Run: bindable auth login" in result.out
+
+
+def test_doctor_unreachable_gives_the_fix(run: Any) -> None:
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down", request=request)
+
+    out, err = io.StringIO(), io.StringIO()
+    code = cli.main(["--api", API, "doctor"], stdout=out, stderr=err,
+                    transport=httpx.MockTransport(down))
+    assert code == errors.ERROR
+    assert "!! api" in out.getvalue()
+    assert "fix: Check your network, or the env: bindable config show" in out.getvalue()
+
+
+def test_doctor_with_a_keyring(run: Any, signed_in: Fake, monkeypatch: Any) -> None:
+    class Kept:
+        priority = 1
+
+        def get_password(self, service: str, name: str) -> str | None:
+            return None
+
+    monkeypatch.delenv("BINDABLE_KEYRING")
+    monkeypatch.setattr("bindable.store._usable_keyring", lambda: Kept())
+    result = run("--json", "doctor")
+    keyring = next(c for c in result.json["result"]["checks"] if c["check"] == "keyring")
+    assert keyring == {"check": "keyring", "ok": True, "detail": "Kept", "fix": None}
+
+
+# ---------------------------------------------------------------- agent
+
+
+def test_agent_list(run: Any, registered: str) -> None:
+    plain = run("agent", "list")
+    assert plain.code == errors.OK
+    header, row = plain.out.splitlines()
+    assert header.split() == ["NAME", "AGENT", "ID", "STATE", "GATE"]
+    assert registered in row and "Docs helper" in row and row.endswith("no")
+    run("gate", "install")
+    listed = run("--json", "agent", "list").json["result"]["agents"]
+    assert listed == [{"name": "Docs helper", "agent_id": registered, "state": "active",
+                       "gate_connected": True, "gate": "Bindable MCP Gate"}]
+
+
+def test_agent_list_signed_out(run: Any) -> None:
+    result = run("agent", "list")
+    assert result.code == errors.NOT_SIGNED_IN
+    assert "Run: bindable auth login" in result.err
+
+
+def test_agent_list_empty_names_the_next_command(run: Any, signed_in: Fake) -> None:
+    assert "Run: bindable agent create --name NAME" in run("agent", "list").out
+
+
+def test_agent_create_waits_with_the_line_and_says_where_the_key_stays(
+        run: Any, signed_in: Fake) -> None:
+    signed_in.accept_after = 3
+    result = run("agent", "create", "--name", "Docs helper")
+    assert result.code == errors.OK
+    said = result.out
+    assert "Preview Agent ID for Docs helper: did:" in said
+    assert "Waiting for you to accept in the browser (Ctrl+C to cancel)" in said
+    assert said.index("Preview Agent ID") < said.index("Waiting for you")
+    assert "Agent ID: did:" in said
+    assert "The private key stays on this machine, in" in said
+
+
+@pytest.mark.parametrize("by", ["id", "name", "NAME"])
+def test_agent_show_by_id_or_name(by: str, run: Any, registered: str) -> None:
+    given = {"id": registered, "name": "Docs helper", "NAME": "DOCS HELPER"}[by]
+    result = run("--json", "agent", "show", given)
+    assert result.code == errors.OK
+    assert result.json["result"]["agent_id"] == registered
+    assert result.json["result"]["private_key_on_this_machine"] is True
+
+
+def test_agent_show_unknown_names_agent_list(run: Any, registered: str) -> None:
+    result = run("agent", "show", "nobody")
+    assert result.code == errors.ERROR
+    assert "Run: bindable agent list" in result.err
+
+
+def test_agent_retire_asks_first(run: Any, registered: str, fake: Fake) -> None:
+    unasked = run("--json", "agent", "retire", "Docs helper")
+    assert unasked.code == errors.ACTION_NEEDED
+    assert f"bindable agent retire {registered} --yes" in unasked.json["error"]["message"]
+    declined = run("agent", "retire", "Docs helper", tty=True, stdin="n\n")
+    assert declined.code == errors.ACTION_NEEDED
+    assert fake.agents[registered]["state"] == "active"
+    agreed = run("agent", "retire", "Docs helper", tty=True, stdin="y\n")
+    assert agreed.code == errors.OK
+    assert "permanent" in agreed.out
+    assert fake.agents[registered]["state"] == "retired"
+    again = run("--json", "agent", "retire", registered, "--yes")
+    assert again.json["result"]["already"] is True
+
+
+def test_agent_retire_with_yes(run: Any, registered: str, fake: Fake) -> None:
+    assert run("agent", "retire", registered, "--yes").code == errors.OK
+    (call,) = fake.calls("POST", f"/v1/agents/{registered}/state")
+    assert json.loads(call.content) == {"state": "retired", "confirm": True}
+
+
+def test_credential_warns_and_asks_before_replacing(run: Any, registered: str,
+                                                    fake: Fake) -> None:
+    assert run("agent", "credential", "--agent", "Docs helper").code == errors.OK
+    unasked = run("agent", "credential", "--agent", "Docs helper")
+    assert unasked.code == errors.ACTION_NEEDED
+    assert "cancels it" in unasked.err and "--replace" in unasked.err
+    declined = run("agent", "credential", tty=True, stdin="n\n")
+    assert declined.code == errors.ACTION_NEEDED
+    assert "This agent already has a credential." in declined.out
+    assert fake.issued == 1
+    assert run("agent", "credential", "--replace").code == errors.OK
+    assert fake.issued == 2
+
+
+# ---------------------------------------------------------------- gate
+
+
+@pytest.mark.parametrize(("client", "command", "confirmed"), [
+    ("claude-code", "claude mcp add --transport http --scope user bindable ", True),
+    ("codex", "codex mcp add bindable --url ", False),
+    ("gemini", "gemini mcp add --transport http --scope user bindable ", False),
+])
+def test_gate_connect_prints_the_exact_command(client: str, command: str, confirmed: bool,
+                                               run: Any, registered: str) -> None:
+    result = run("gate", "connect", "--agent", "Docs helper", "--client", client)
+    assert result.code == errors.OK, result.err
+    assert f"  {command}https://mcp.bindable-ai.com/mcp" in result.out
+    assert ("unconfirmed" in result.out) is (not confirmed)
+
+
+def test_gate_connect_apply_runs_the_command(run: Any, registered: str) -> None:
+    ran: list[list[str]] = []
+
+    class Finished:
+        returncode = 0
+
+    def runner(words: list[str], check: bool) -> Finished:
+        ran.append(words)
+        return Finished()
+
+    result = run("gate", "connect", "--client", "codex", "--apply", runner=runner)
+    assert result.code == errors.OK
+    assert ran == [["codex", "mcp", "add", "bindable", "--url", "https://mcp.bindable-ai.com/mcp"],
+                   ["codex", "mcp", "login", "bindable"]]
+
+
+def test_gate_connect_apply_stops_when_the_command_fails(run: Any, registered: str) -> None:
+    class Failed:
+        returncode = 2
+
+    result = run("gate", "connect", "--client", "claude-code", "--apply",
+                 runner=lambda words, check: Failed())
+    assert result.code == errors.ERROR
+    assert "Run it yourself to see why: claude mcp add" in result.err
+
+
+def test_gate_status(run: Any, registered: str) -> None:
+    before = run("gate", "status", "--agent", "Docs helper")
+    assert "State:       not connected" in before.out
+    assert f"Next: bindable gate install --agent {registered}" in before.out
+    run("gate", "connect", "--client", "claude-code")
+    after = run("--json", "gate", "status")
+    shown = after.json["result"]
+    assert shown["gate"] == "Bindable MCP Gate" and shown["state"] == "connected"
+    assert shown["clients"] == ["Claude Code"]
+    assert "last_action_at" in shown
+
+
+# ---------------------------------------------------------------- receipt
+
+
+def test_receipt_verify_says_verified(run: Any, fake: Fake) -> None:
+    result = run("receipt", "verify", "-", stdin="{}")
+    assert result.code == errors.OK
+    assert result.out.splitlines()[0] == "Verified"
+    (call,) = fake.calls("POST", "/v1/verify")
+    assert json.loads(call.content) == {"record": {}}
+
+
+def test_receipt_verify_says_why_not(run: Any) -> None:
+    result = run("--json", "receipt", "verify", "-", stdin=json.dumps({"intact": False}))
+    assert result.code == errors.ERROR
+    assert result.json["result"]["reasons"] == ["Hash does not match its content"]
+    plain = run("receipt", "verify", "-", stdin=json.dumps({"intact": False}))
+    assert plain.out.splitlines()[0] == "Not verified: Hash does not match its content"
+
+
+def test_reasons_for_a_pair() -> None:
+    from bindable.commands import not_verified_because
+
+    assert not_verified_because({"receipt": {"signature_valid": False},
+                                 "receipt_linked": False, "same_agent": False}) == [
+        "The Receipt's signature does not check",
+        "the Trackpoint does not name this Receipt",
+        "the Receipt and the Trackpoint name different agents"]
+
+
+def test_receipt_show(run: Any, signed_in: Fake) -> None:
+    result = run("receipt", "show", "rcpt-1")
+    assert result.code == errors.OK
+    assert "Agent ID: did:webvh:QmFake1" in result.out
+    assert "  outcome: released" in result.out
+    assert "bindable receipt verify --receipt rcpt-1" in result.out
+
+
+def test_receipt_show_signed_out(run: Any) -> None:
+    assert run("receipt", "show", "rcpt-1").code == errors.NOT_SIGNED_IN
+
+
+# ---------------------------------------------------------------- setup
+
+
+def test_setup_with_a_credential(run: Any, fake: Fake) -> None:
+    result = run("--json", "setup", "--client", "claude-code", "--name", "Docs helper",
+                 "--with-credential")
+    assert result.code == errors.OK, result.out
+    assert result.json["result"]["steps"]["credential"]["outcome"] == "done"
+    again = run("--json", "setup", "--client", "claude-code")
+    outcomes = {k: v["outcome"] for k, v in again.json["result"]["steps"].items()}
+    assert outcomes == {"sign in": "skipped", "create agent": "skipped",
+                        "credential": "skipped", "gate connect": "skipped"}
+
+
+# ---------------------------------------------------------------- waiting
+
+
+def test_a_wait_repeats_the_link_after_60_seconds() -> None:
+    now = [0.0]
+    out = io.StringIO()
+    checks = iter([Pending("p")] * 40)
+    options = Options(timeout=100, interval=5, sleep=lambda s: now.__setitem__(0, now[0] + s),
+                      clock=lambda: now[0], opener=lambda url: None)
+    with pytest.raises(errors.Waiting):
+        hand_off(Output(as_json=False, command="x", api="", out=out, err=io.StringIO()),
+                 options, step="s", what="Accept", url="https://site.example/a",
+                 check=lambda: next(checks))
+    said = out.getvalue()
+    assert said.count("Waiting for you to accept in the browser (Ctrl+C to cancel)") == 1
+    assert said.count("Still waiting. The link again:\n  https://site.example/a") == 1
+
+
+def test_a_wait_spins_on_a_terminal_only() -> None:
+    now = [0.0]
+    err = Terminal()
+    checks = iter([Pending("p"), Pending("p"), Pending("p")])
+    options = Options(timeout=2, interval=1, sleep=lambda s: now.__setitem__(0, now[0] + s),
+                      clock=lambda: now[0], opener=lambda url: None)
+    with pytest.raises(errors.Waiting):
+        hand_off(Output(as_json=False, command="x", api="", out=io.StringIO(), err=err),
+                 options, step="s", what="Accept", url=None, check=lambda: next(checks))
+    drawn = err.getvalue()
+    assert "\r| Waiting for you to accept in the browser (Ctrl+C to cancel)" in drawn
+    assert "\r/ Waiting" in drawn
+
+
+# ---------------------------------------------------------------- everywhere
+
+
+def test_exit_codes_are_0_1_3_5() -> None:
+    assert {errors.OK, errors.REFUSED, errors.USAGE, errors.UNREACHABLE, errors.WAITING,
+            errors.NOT_CONFIRMED, errors.NOT_SIGNED_IN} == {0, 1, 3, 5}
+
+
+def test_no_uuid_is_shown_where_an_agent_id_exists(run: Any, fake: Fake) -> None:
+    said = []
+    for argv in (["setup", "--client", "claude-code", "--name", "Docs helper"],
+                 ["agent", "list"], ["agent", "show", "Docs helper"], ["gate", "status"],
+                 ["gate", "install"], ["agent", "credential"], ["status"], ["whoami"],
+                 ["--json", "agent", "list"], ["--json", "agent", "show", "Docs helper"],
+                 ["--json", "gate", "status"], ["--json", "gate", "install"]):
+        result = run(*argv)
+        said.append(result.out + result.err)
+    assert UUID.findall("\n".join(said)) == []
+
+
+@pytest.mark.parametrize("argv", [["status"], ["doctor"], ["agent", "list"],
+                                  ["config", "show"], ["auth", "status"]])
+def test_json_and_no_wait_work_on_commands(argv: list[str], run: Any) -> None:
+    result = run("--json", "--no-wait", *argv)
+    assert result.out.startswith("{")
+    assert set(result.json) >= {"ok", "command", "api", "env"}
+
+
+def test_every_refusal_names_the_next_command(run: Any, registered: str) -> None:
+    for argv in (["agent", "show", "nobody"], ["agent", "retire", "Docs helper"],
+                 ["agent", "credential"], ["agent", "credential"],
+                 ["config", "set", "env", "moon"], ["gate", "connect"]):
+        result = run(*argv)
+        if result.code != errors.OK:
+            assert re.search(r"(Run|run|To go on|To replace it|Choose a client)[^\n]*bindable ",
+                             result.err), (argv, result.err)
+
+
+def test_python_older_than_3_10_is_told_what_to_do() -> None:
+    source = (Path(cli.__file__).parent / "__init__.py").read_text()
+    assert "bindable needs Python 3.10 or newer" in source
+    assert sys.version_info >= (3, 10)

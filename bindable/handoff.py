@@ -80,16 +80,84 @@ def hand_off(
         )
     shown = None
     deadline = options.clock() + options.timeout
+    link_shown_at = options.clock()
+    spinner = Spinner(out)
+    if spinner.on:
+        spinner.start()
+    else:
+        out.say(WAITING_LINE)
     state: Pending | Done[T] = first
-    while isinstance(state, Pending):
-        if state.message and state.message != shown:
-            out.say(state.message)
-            shown = state.message
-        if options.clock() >= deadline:
-            raise Waiting(
-                "Stopped waiting. Nothing is lost: run the same command again to go on.",
-                step=step, status=state.status, url=url, **(extra or {}),
-            )
-        options.sleep(options.interval)
-        state = check()
+    try:
+        while isinstance(state, Pending):
+            if state.message and state.message != shown:
+                spinner.say(state.message)
+                shown = state.message
+            if options.clock() >= deadline:
+                raise Waiting(
+                    "Stopped waiting. Nothing is lost: run the same command again to go on.",
+                    step=step, status=state.status, url=url, **(extra or {}),
+                )
+            if url and options.clock() - link_shown_at >= REPEAT_LINK_AFTER:
+                spinner.say(f"Still waiting. The link again:\n  {url}")
+                link_shown_at = options.clock()
+            spinner.wait(options, options.interval)
+            state = check()
+    finally:
+        spinner.stop()
     return state.value
+
+
+WAITING_LINE = "Waiting for you to accept in the browser (Ctrl+C to cancel)"
+REPEAT_LINK_AFTER = 60.0
+FRAMES = "|/-\\"
+
+
+class Spinner:
+    """A turning mark beside the waiting line, on a terminal only. Anywhere
+    else the line is said once, so logs and agents read it plainly."""
+
+    def __init__(self, out: Output) -> None:
+        self.out = out
+        self.stream = out.err
+        self.on = _isatty(self.stream) and not out.as_json
+        self.frame = 0
+
+    def start(self) -> None:
+        self._draw()
+
+    def _draw(self) -> None:
+        mark = FRAMES[self.frame % len(FRAMES)]
+        self.stream.write(f"\r{mark} {WAITING_LINE}")
+        self.stream.flush()
+
+    def _clear(self) -> None:
+        self.stream.write("\r" + " " * (len(WAITING_LINE) + 2) + "\r")
+        self.stream.flush()
+
+    def say(self, text: str) -> None:
+        if self.on:
+            self._clear()
+        self.out.say(text)
+        if self.on:
+            self._draw()
+
+    def wait(self, options: Options, seconds: float) -> None:
+        if not self.on:
+            options.sleep(seconds)
+            return
+        until = options.clock() + seconds
+        while options.clock() < until:
+            options.sleep(min(0.1, max(until - options.clock(), 0.0)))
+            self.frame += 1
+            self._draw()
+
+    def stop(self) -> None:
+        if self.on:
+            self._clear()
+
+
+def _isatty(stream: object) -> bool:
+    try:
+        return bool(stream.isatty())  # type: ignore[attr-defined]
+    except (AttributeError, ValueError):
+        return False

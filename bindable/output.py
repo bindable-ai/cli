@@ -4,8 +4,8 @@ With ``--json`` the only thing on standard output is one JSON object, and
 everything said along the way goes to standard error, so an agent can read
 the answer without parsing prose:
 
-    {"ok": true,  "command": "status", "api": "...", "result": {...}}
-    {"ok": false, "command": "login",  "api": "...",
+    {"ok": true,  "command": "status", "api": "...", "env": "...", "result": {...}}
+    {"ok": false, "command": "auth login", "api": "...", "env": "...",
      "error": {"code": "...", "message": "...", ...}}
 """
 
@@ -26,6 +26,7 @@ class Output:
         as_json: bool,
         command: str,
         api: str,
+        env: str = "custom",
         out: TextIO | None = None,
         err: TextIO | None = None,
         stdin: TextIO | None = None,
@@ -33,6 +34,7 @@ class Output:
         self.as_json = as_json
         self.command = command
         self.api = api
+        self.env = env
         self.out = out or sys.stdout
         self.err = err or sys.stderr
         self.stdin = stdin or sys.stdin
@@ -64,7 +66,8 @@ class Output:
         """The answer. ``ok`` is false only when the command ran but its answer
         is a no, such as a record that does not verify."""
         if self.as_json:
-            payload = {"ok": ok, "command": self.command, "api": self.api, "result": result}
+            payload = {"ok": ok, "command": self.command, "api": self.api, "env": self.env,
+                       "result": result}
             print(json.dumps(payload, indent=2, sort_keys=True), file=self.out)
         else:
             for line in lines:
@@ -73,7 +76,8 @@ class Output:
     def failed(self, stop: Stop) -> int:
         if self.as_json:
             error = {"code": stop.code, "message": stop.message, **stop.details}
-            payload = {"ok": False, "command": self.command, "api": self.api, "error": error}
+            payload = {"ok": False, "command": self.command, "api": self.api, "env": self.env,
+                       "error": error}
             print(json.dumps(payload, indent=2, sort_keys=True), file=self.out)
         else:
             print(stop.message, file=self.err)

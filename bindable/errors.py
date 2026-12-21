@@ -3,17 +3,18 @@
 Every command ends in exactly one of these exit codes, with or without
 ``--json``, so an agent driving the tool can branch on the number alone:
 
-====  ==================  ====================================================
-code  name                meaning
-====  ==================  ====================================================
-0     OK                  done
-1     REFUSED             Bindable refused, or a record did not verify
-2     USAGE               the command or its input is wrong
-3     WAITING             a person still has to act in the browser; run again
-4     UNREACHABLE         Bindable could not be reached
-5     NOT_SIGNED_IN       no session on this machine: run ``bindable login``
-6     NOT_CONFIRMED       a step needs a yes that was not given
-====  ==================  ====================================================
+====  ==============  ========================================================
+code  meaning
+====  ==============  ========================================================
+0     ok              done
+1     error           Bindable refused, a record did not verify, the command
+                      or its input is wrong, or Bindable could not be reached
+3     action needed   a person still has to act (in the browser, or say yes);
+                      the message names what to do, then run the same command
+5     not signed in   no session on this machine: run ``bindable auth login``
+====  ==============  ========================================================
+
+Every message that stops a command names the next command to run.
 """
 
 from __future__ import annotations
@@ -21,12 +22,16 @@ from __future__ import annotations
 from typing import Any
 
 OK = 0
-REFUSED = 1
-USAGE = 2
-WAITING = 3
-UNREACHABLE = 4
+ERROR = 1
+ACTION_NEEDED = 3
 NOT_SIGNED_IN = 5
-NOT_CONFIRMED = 6
+
+# The kinds of stop, each with its exit code.
+REFUSED = ERROR
+USAGE = ERROR
+UNREACHABLE = ERROR
+WAITING = ACTION_NEEDED
+NOT_CONFIRMED = ACTION_NEEDED
 
 
 class Stop(Exception):
@@ -71,7 +76,9 @@ class NotSignedIn(Stop):
     exit_code = NOT_SIGNED_IN
     code = "not_signed_in"
 
-    def __init__(self, message: str = "Not signed in on this machine. Run: bindable login") -> None:
+    def __init__(
+        self, message: str = "Not signed in on this machine. Run: bindable auth login"
+    ) -> None:
         super().__init__(message)
 
 

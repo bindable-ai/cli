@@ -5,21 +5,33 @@
 The command line tool, in its own repository. The `bindable` package now
 carries only the tool.
 
-- `bindable login`: prints a link and a confirmation code and opens the
+- Commands are a noun, then a verb, each with `--help` and one example:
+  `auth login|status|logout`, `whoami`, `agent list|create|show|retire|credential`,
+  `gate install|connect|status`, `receipt verify|show`, `config set|show`,
+  `setup`, `status`, `doctor` and `menu`. `login`, `logout`, `agent register`
+  and `verify` still work as the earlier names.
+- `bindable` on its own shows the Bindable AI banner and the command groups;
+  `bindable --help` lists every command by group with an example.
+- `bindable auth login`: prints a link and a confirmation code and opens the
   browser; the person approves there and the tool keeps the session. A new
-  sign-up waiting for review is told to run `bindable login` again once
-  approved. A sign-in left waiting with `--no-wait` goes on at the next run.
-- `bindable agent register --name NAME`: the agent's key pair is made on this
-  machine and only its public key is sent. Accountability is accepted in the
-  browser.
-- `bindable agent credential`: an agent credential, only for a client that
-  cannot sign in. Asks before replacing one in force.
-- `bindable gate install` and `bindable gate connect --client claude-code|codex`:
-  the hosted MCP Gate, with the exact command to add it to the client.
-- `bindable verify`: asks Bindable to verify a Receipt.
-- `bindable status` and `bindable setup`, and a menu when run with no command.
-- Every command takes `--json` and `--no-wait`, and ends with a documented exit code.
+  sign-up waiting for approval is told to run `bindable auth login` again once
+  approved.
+- `bindable agent create --name NAME`: the key pair is made on this machine and
+  only its public key is sent. Accountability is accepted on the website.
+  Waiting shows a spinner and repeats the link after a minute.
+- `bindable agent credential`: into the keyring, never printed; warns and asks
+  before a new one cancels the earlier one.
+- `bindable gate connect --client claude-code|codex|gemini [--apply]`: the
+  hosted MCP Gate, with the exact command for the client, or runs it.
+- `bindable receipt verify`: asks Bindable to verify a Receipt, and says why
+  not when it does not.
+- `bindable config set env staging|production`, `--env` for one command;
+  production by default. `BINDABLE_API_URL` still works.
+- `bindable doctor` checks the machine, with a fix for each problem.
+- Every command takes `--json` and `--no-wait`. Exit codes: 0 ok, 1 error,
+  3 action needed, 5 not signed in. Every error names the next command.
 - Secrets are kept in the system keyring, or in `~/.bindable/secrets.json` (0600).
+- On Python 3.11, `importlib-metadata` stays below 10.2.
 
 Earlier releases of the `bindable` package on PyPI (0.0.1 to 0.2.0) were a
 different library and are not continued here.

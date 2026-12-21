@@ -7,143 +7,184 @@ tool to your agent's first tracked action, staying in the terminal except
 where a person has to act in the browser: signing in, accepting the terms,
 accepting accountability for the agent, and approving a client's connection.
 
-> **Not released yet.** Signing in and registering an agent from the terminal
-> need a Bindable service that offers them. Where one does not, `bindable login`
-> says so and stops.
+> **Not released yet.** It is not on PyPI or Homebrew yet. Until it is, install
+> it from this repository: `pipx install git+https://github.com/bindable-ai/cli`
 
-## Install
+## Quick start
 
 Python 3.10 or newer.
 
 ```bash
-pipx install git+https://github.com/bindable-ai/cli
-bindable --version
+pipx install bindable
+bindable auth login
+bindable agent create --name "My agent"
+bindable gate connect --client claude-code
+bindable status
 ```
 
-`pip install git+https://github.com/bindable-ai/cli` works too.
+`brew install bindable` will work too once it is published. Run `bindable` on
+its own for the command groups, and `bindable --help` for an example of each.
+`bindable setup --client claude-code` runs the same steps in order and resumes
+where it stopped.
 
-## The quick way
+## Commands
+
+Commands are a noun, then a verb. Every command has `--help` with one example.
+
+| Group | Commands |
+| --- | --- |
+| auth | `auth login`, `auth status`, `auth logout`, `whoami` |
+| agent | `agent list`, `agent create`, `agent show`, `agent retire`, `agent credential` |
+| gate | `gate install`, `gate connect`, `gate status` |
+| receipt | `receipt verify`, `receipt show` |
+| config | `config set env staging\|production`, `config show` |
+| more | `setup`, `status`, `doctor`, `menu` |
+
+The earlier names still work: `login`, `logout`, `agent register`, `verify`.
+
+## Sign in
 
 ```bash
-bindable setup --name "My agent" --client claude-code
-```
-
-`setup` runs the four steps below in order. Run it again at any time: it skips
-what is done and goes on from where it stopped. Run `bindable` on its own for a
-menu (arrow keys and Enter).
-
-## 1. Sign in
-
-```bash
-bindable login
+bindable auth login
 ```
 
 The tool prints a link and a confirmation code, and opens the link in your
 browser. Sign in or sign up there, check that the page shows the same code,
-and approve. The tool waits, then keeps the session. The link works once and
-lasts 10 minutes. You never type a password or a code into the terminal.
+and approve. The tool waits, then keeps the session in your system keyring.
+The link works once and lasts 10 minutes. You never type a password or a code
+into the terminal.
 
-If you are new and your sign-up waits for review, the tool says so and stops.
-Once you are approved, run `bindable login` again.
+If you are new and your sign-up is waiting for approval, the tool says so and
+stops. Run `bindable auth login` again once approved.
 
-## 2. Register an agent
+`bindable auth status` and `bindable whoami` say who is signed in, and to which
+env. `bindable auth logout` signs out and clears the session from the keyring.
+
+## Create an agent
 
 ```bash
-bindable agent register --name "My agent"
+bindable agent create --name "My agent"
 ```
 
 The tool makes the agent's key pair on your machine and sends only the public
-key. Your browser opens on the accountability statement for the agent, with its
-Agent ID. Read it and accept it there; the tool waits, then shows the Agent ID.
-The private key stays on your machine.
+key. It shows the preview Agent ID and opens the accountability page on the
+website. You accept accountability there, never in the terminal. While it
+waits, the tool says "Waiting for you to accept in the browser (Ctrl+C to
+cancel)", and repeats the link after a minute. Then it prints the Agent ID.
+The private key stays on this machine, in the keyring.
 
-## 3. Connect a Gate
+```bash
+bindable agent list
+bindable agent show "My agent"
+bindable agent retire "My agent"
+```
+
+`agent show` and `agent retire` take an Agent ID or a name. Retiring an agent
+stops it from acting and is permanent, so the tool asks first (`--yes` skips the
+question).
+
+A client that cannot sign in needs an agent credential:
+
+```bash
+bindable agent credential --agent "My agent"
+```
+
+It goes into your keyring and is never shown. An agent has one credential at a
+time: a new one cancels the earlier one and disconnects the machine using it,
+so the tool warns and asks first (`--replace` skips the question).
+
+## Connect a Gate
 
 The hosted MCP Gate runs at `https://mcp.bindable-ai.com/mcp`, so there is
-nothing to install on your machine. Connect it to your agent:
+nothing to install on your machine.
 
 ```bash
-bindable gate install
+bindable gate connect --agent "My agent" --client claude-code
 ```
 
-Then add it to your AI client:
+This connects the Gate to the agent (as `bindable gate install` does), then
+prints the exact command for your client. Add `--apply` and the tool runs it
+for you. Your browser then opens a Bindable approval page: choose your agent
+and approve.
+
+| Client | Command |
+| --- | --- |
+| Claude Code | `claude mcp add --transport http --scope user bindable https://mcp.bindable-ai.com/mcp`, then start Claude Code, run `/mcp`, choose `bindable` and sign in |
+| Codex CLI (unconfirmed) | `codex mcp add bindable --url https://mcp.bindable-ai.com/mcp`, then `codex mcp login bindable` |
+| Gemini CLI (unconfirmed) | `gemini mcp add --transport http --scope user bindable https://mcp.bindable-ai.com/mcp` |
+
+Codex CLI and Gemini CLI are unconfirmed: Bindable has not tested them yet.
+
+`bindable gate status --agent "My agent"` shows the Gate, its state, the
+connected clients and the time of the last action.
+
+## Receipts
 
 ```bash
-bindable gate connect --client claude-code
+bindable receipt verify receipt.json
+bindable receipt verify --receipt ID
+bindable receipt show ID
 ```
 
-The tool prints the exact command for your client and waits while you approve
-the connection:
+`receipt verify` asks Bindable to verify the Receipt online and prints
+Verified, or Not verified with the reason. The tool does no checking of its
+own.
 
-| Client | Command | Then |
-| --- | --- | --- |
-| Claude Code | `claude mcp add --transport http --scope user bindable https://mcp.bindable-ai.com/mcp` | start Claude Code, run `/mcp`, choose `bindable` and sign in |
-| Codex CLI | `codex mcp add bindable --url https://mcp.bindable-ai.com/mcp` then `codex mcp login bindable` | the browser opens |
+## Environments
 
-Your browser opens a Bindable approval page: choose your agent and approve.
-Sign-in from Codex CLI has not been confirmed by Bindable yet.
-
-A client that cannot sign in needs an agent credential instead:
+The tool talks to production unless you choose otherwise:
 
 ```bash
-bindable agent credential
+bindable config set env staging
+bindable config show
+bindable --env production status
 ```
 
-Asking for a new credential when the agent already has one disconnects the
-machine using the old one. The tool asks before it does that (with `--json`, pass
-`--replace`). The credential is kept in your keyring and never shown; to hand it
-to a program, use `bindable agent credential --print | <program>`.
+The choice is saved in your user config folder (`~/.config/bindable/config.json`,
+or under `$XDG_CONFIG_HOME`). `--env` changes it for one command.
+`BINDABLE_API_URL`, and `--api URL` for one command, still work. Each env keeps
+its own session. `status`, `whoami` and every `--json` answer say which env
+was used.
 
-## 4. Your first tracked action
-
-The hosted MCP Gate offers your agent the MCP tools registered for your
-Account. Register one on the Developers site, then ask your agent to use it.
-Each tool call through the Gate is recorded before it happens.
-
-Check where you stand at any time:
+## When something is wrong
 
 ```bash
-bindable status
+bindable doctor
 ```
 
-Verify a Receipt with Bindable, by its ID or from a downloaded file:
-
-```bash
-bindable verify --receipt <ID>
-bindable verify receipt.json
-```
+It checks your Python version, the keyring, the env, whether Bindable can be
+reached, and whether you are signed in. Each failed check comes with a fix.
 
 ## For agents and scripts
 
-Every command takes `--json` and then prints one JSON object on standard output:
-`{"ok": true, "result": {...}}`, or `{"ok": false, "error": {"code": ..., "message": ...}}`.
-Anything said along the way goes to standard error.
+Every command takes `--json`, and then prints one JSON object on standard
+output: `{"ok": true, "command": ..., "api": ..., "env": ..., "result": {...}}`,
+or the same with `"ok": false` and `"error": {"code": ..., "message": ...}`.
+Anything said along the way goes to standard error. `bindable --json` lists
+every command.
 
-`--no-wait` stops at a browser step instead of waiting, with the link in the
+`--no-wait` stops at a step where a person has to act, with the link in the
 answer. Show the link to the person, then run the same command again.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | done |
-| 1 | Bindable refused, or the record did not verify |
-| 2 | the command or its input is wrong |
-| 3 | a person still has to act in the browser; run the command again later |
-| 4 | Bindable could not be reached |
-| 5 | not signed in on this machine: run `bindable login` |
-| 6 | a step needs a yes that was not given |
+| 0 | ok |
+| 1 | error: Bindable refused, a Receipt did not verify, the command was wrong, or Bindable could not be reached |
+| 3 | action needed: a person has to act, or say yes; run the same command again |
+| 5 | not signed in: run `bindable auth login` |
 
-An agent driving the tool cannot accept anything for the person. Signing in,
-the terms, accountability and connection approval are always done by the
-person, in the browser.
-
-## Options
+Every error message names the next command to run. An agent driving the tool
+cannot accept anything for the person.
 
 | Option | |
 | --- | --- |
-| `--api URL` | the Bindable API, default `https://api.bindable-ai.com` (also `BINDABLE_API_URL`) |
+| `--json` | one JSON object on standard output |
+| `--env ENV` | staging or production, for one command |
+| `--api URL` | a Bindable API address, for one command (also `BINDABLE_API_URL`) |
+| `--no-wait` | do not wait for a person; exit 3 |
 | `--no-browser` | show links without opening them |
-| `--timeout SECONDS` | how long to wait for a browser step (default 900) |
-| `BINDABLE_API_KEY` | without a session, `gate install`, `gate connect`, `agent credential` and `status` use this developer API key. It is never stored or printed. Signing in and registering an agent always need the browser |
+| `--timeout SECONDS` | how long to wait for a person (default 900) |
+| `BINDABLE_API_KEY` | without a session, the commands that accept a developer API key use this one. It is never stored or printed |
 
 ## What is kept on your machine
 

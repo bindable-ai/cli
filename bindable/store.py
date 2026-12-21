@@ -59,6 +59,21 @@ class Store:
             return "the system keyring"
         return str(home() / "secrets.json")
 
+    @property
+    def keyring_name(self) -> str | None:
+        """The keyring in use, by its class name, or None for the file."""
+        return type(self._keyring).__name__ if self._keyring is not None else None
+
+    def keyring_works(self) -> bool:
+        """Read one item that does not exist, through the keyring API only."""
+        if self._keyring is None:
+            return False
+        try:
+            self._keyring.get_password(SERVICE, self._name("doctor check"))
+        except Exception:
+            return False
+        return True
+
     def _name(self, name: str) -> str:
         return f"{self.api} {name}"
 

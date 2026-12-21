@@ -47,7 +47,8 @@ def test_login_waiting_for_approval_says_to_sign_in_again(run: Any, fake: Fake) 
     fake.sign_in_steps = ["pending", "waiting_for_approval"]
     result = run("login")
     assert result.code == errors.WAITING
-    assert "waiting for review" in result.err and "run: bindable login" in result.err
+    assert "waiting for approval" in result.err
+    assert "Run bindable auth login again once approved." in result.err
     _no_poll_token(result)
     again = run("--json", "--no-wait", "login")
     assert len(fake.calls("POST", "/v1/cli-sign-ins")) == 2  # a new sign-in, as told
@@ -238,17 +239,12 @@ def test_credential_in_force_asks_a_person_first(run: Any, registered: str,
     assert fake.issued == 2
 
 
-def test_credential_is_printed_to_a_pipe_but_not_a_screen(run: Any, registered: str) -> None:
-    assert run("agent", "credential").code == errors.OK
-    screen = run("agent", "credential", "--print", tty=True)
-    assert screen.code == errors.USAGE
-    piped = run("agent", "credential", "--print")
-    assert piped.code == errors.OK
-    assert piped.out == Store(API).get_secret(f"agent credential {registered}")
-
-
-# ---------------------------------------------------------------- gate install
-
+def test_credential_is_never_printed(run: Any, registered: str) -> None:
+    result = run("agent", "credential")
+    assert result.code == errors.OK
+    value = Store(API).get_secret(f"agent credential {registered}")
+    assert value and value not in result.out + result.err
+    assert run("agent", "credential", "--print").code == errors.USAGE
 
 def test_gate_install_connects_the_hosted_gate(run: Any, registered: str, fake: Fake) -> None:
     result = run("--json", "gate", "install")
@@ -302,10 +298,10 @@ def test_gate_connect_codex_commands(run: Any, registered: str, fake: Fake) -> N
     ]
 
 
-def test_gate_connect_before_install(run: Any, registered: str) -> None:
+def test_gate_connect_installs_the_gate_first(run: Any, registered: str, fake: Fake) -> None:
     result = run("--json", "gate", "connect", "--client", "claude-code")
-    assert result.code == errors.REFUSED
-    assert result.json["error"]["code"] == "gate_not_installed"
+    assert result.code == errors.OK, result.out
+    assert registered in fake.authority
 
 
 def test_gate_connect_needs_a_client(run: Any, registered: str) -> None:
@@ -330,7 +326,7 @@ def test_verify_a_file_online_with_no_session(run: Any, fake: Fake, tmp_path: Pa
 def test_verify_a_record_that_does_not_verify(run: Any, fake: Fake) -> None:
     result = run("verify", "-", stdin=json.dumps({"intact": False}))
     assert result.code == errors.REFUSED
-    assert "NOT verified." in result.out
+    assert "Not verified: " in result.out
 
 
 def test_verify_a_downloaded_pair(run: Any, fake: Fake) -> None:
@@ -373,7 +369,8 @@ def test_status_signed_out_names_the_next_step(run: Any, fake: Fake) -> None:
     result = run("--json", "status")
     assert result.code == errors.OK
     assert result.json["result"]["service"]["version"] == "0.19.1"
-    assert result.json["result"]["next"] == "bindable login"
+    assert result.json["result"]["next"] == "bindable auth login"
+    assert result.json["env"] == "custom" and result.json["result"]["env"] == "custom"
 
 
 def test_status_through_every_step(run: Any, registered: str, fake: Fake) -> None:
@@ -402,7 +399,12 @@ def test_setup_runs_every_step_in_order(run: Any, fake: Fake) -> None:
     result = run("--json", "setup", "--name", "Docs helper", "--client", "claude-code")
     assert result.code == errors.OK, result.out
     steps = result.json["result"]["steps"]
-    assert set(steps) == {"login", "agent_register", "gate_install", "gate_connect"}
+    assert {k: v["outcome"] for k, v in steps.items()} == {
+        "sign in": "done", "create agent": "done", "credential": "skipped",
+        "gate connect": "done"}
+    said = [line.split(":")[0] for line in result.err.splitlines() if line.startswith("[")]
+    assert said == ["[1/4] sign in", "[2/4] create agent", "[3/4] credential",
+                    "[4/4] gate connect"]
     order = [r.url.path for r in fake.requests if r.method == "POST"]
     assert order.index("/v1/cli-sign-ins") < order.index("/v1/agent-registrations")
     assert any(p.endswith("/authority") for p in order)
@@ -420,7 +422,7 @@ def test_setup_resumes_where_it_stopped(run: Any, fake: Fake) -> None:
 
 
 def test_setup_needs_a_name_when_no_one_can_be_asked(run: Any, signed_in: Fake) -> None:
-    result = run("--json", "setup")
+    result = run("--json", "setup", "--client", "claude-code")
     assert result.code == errors.USAGE
     assert result.json["error"]["code"] == "name_missing"
 
@@ -428,9 +430,15 @@ def test_setup_needs_a_name_when_no_one_can_be_asked(run: Any, signed_in: Fake) 
 # ---------------------------------------------------------------- menu and usage
 
 
-def test_no_command_without_a_terminal_is_a_usage_error(run: Any) -> None:
-    assert run().code == errors.USAGE
-    assert run("--json").json["error"]["code"] == "usage"
+def test_no_command_prints_the_banner_and_the_groups(run: Any) -> None:
+    result = run()
+    assert result.code == errors.OK
+    assert "|____/|_|_| |_|" in result.out
+    assert "Tag, track, and control your agents across domains and ecosystems." in result.out
+    for title in ("Auth:", "Agents:", "Gate:", "Receipts:", "Config:"):
+        assert title in result.out
+    listed = run("--json").json["result"]["commands"]
+    assert {"command": "bindable agent list", "group": "agent"}.items() <= listed[4].items()
 
 
 def test_the_menu_runs_the_chosen_command(run: Any, fake: Fake, monkeypatch: Any) -> None:
@@ -438,7 +446,7 @@ def test_the_menu_runs_the_chosen_command(run: Any, fake: Fake, monkeypatch: Any
 
     picks = iter([6])  # Status
     monkeypatch.setattr(bindable.cli, "choose", lambda *a, **k: next(picks))
-    result = run(tty=True)
+    result = run("menu", tty=True)
     assert result.code == errors.OK
     assert "Bindable 0.19.1" in result.out
 

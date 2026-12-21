@@ -161,6 +161,16 @@ class Fake:
         if (method, path) == ("GET", "/v1/agents"):
             return httpx.Response(200, json={"agents": list(self.agents.values()),
                                              "has_more": False, "next_cursor": None})
+        if method == "POST" and path.startswith("/v1/agents/") and path.endswith("/state"):
+            agent_id = path.removeprefix("/v1/agents/").removesuffix("/state")
+            if agent_id not in self.agents:
+                return _refusal(404, "agent_not_found")
+            before = self.agents[agent_id]["state"]
+            if body.get("state") == "retired" and body.get("confirm") is not True:
+                return _refusal(400, "request_invalid")
+            self.agents[agent_id]["state"] = body["state"]
+            return httpx.Response(200, json={"state": body["state"], "previous_state": before,
+                                             "occurred_at": "2026-12-21T12:00:00Z"})
         if method == "POST" and path.endswith("/credential"):
             self.issued += 1
             issued = recorded("credential_issued")
@@ -183,6 +193,12 @@ class Fake:
             return httpx.Response(200, json={"connections": mine})
         if method == "GET" and path.startswith("/v1/receipts/") and path.endswith("/public"):
             return httpx.Response(200, json={"record": "public copy from the fake"})
+        if method == "GET" and path.startswith("/v1/receipts/"):
+            if path.removeprefix("/v1/receipts/") != "rcpt-1":
+                return _refusal(404, "receipt_not_found")
+            return httpx.Response(200, json={"agent_id": "did:webvh:QmFake1:api.fake.test:a",
+                                             "receipt": {"outcome": "released",
+                                                         "note": "from the fake"}})
         if (method, path) == ("POST", "/v1/verify"):
             fine = body["record"].get("intact", True)
             return httpx.Response(200, json=recorded("verified" if fine else "not_verified"))
@@ -241,6 +257,8 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """Every test keeps its secrets in a fresh folder, never the real keyring."""
     monkeypatch.setenv("BINDABLE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("BINDABLE_KEYRING", "off")
+    monkeypatch.setenv("BINDABLE_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.delenv("BINDABLE_API_URL", raising=False)
     monkeypatch.delenv("BINDABLE_API_KEY", raising=False)
     yield tmp_path / "home"
@@ -262,7 +280,8 @@ def fake() -> Iterator[Fake]:
 @pytest.fixture
 def run(fake: Fake) -> Any:
     def go(*argv: str, stdin: str = "", tty: bool = False, wait: bool = True,
-           slept: list[float] | None = None) -> Run:
+           slept: list[float] | None = None, api: bool = True,
+           runner: Any = None) -> Run:
         opened: list[str] = []
         out = Terminal() if tty else io.StringIO()
         err = io.StringIO()
@@ -275,9 +294,10 @@ def run(fake: Fake) -> Any:
 
         options = Options(wait=wait, timeout=30, interval=1, sleep=sleep,
                           clock=lambda: now[0], opener=opened.append)
-        code = main(["--api", API, *argv], stdin=Terminal(stdin) if tty else io.StringIO(stdin),
+        code = main([*(["--api", API] if api else []), *argv],
+                    stdin=Terminal(stdin) if tty else io.StringIO(stdin),
                     stdout=out, stderr=err, transport=httpx.MockTransport(fake.handle),
-                    wait=options)
+                    wait=options, runner=runner)
         return Run(code, out.getvalue(), err.getvalue(), opened)
 
     return go

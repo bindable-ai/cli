@@ -42,3 +42,9 @@ def test_the_key_pair_module_never_signs() -> None:
 
 def test_the_package_has_no_subpackages() -> None:
     assert [p for p in PACKAGE.iterdir() if p.is_dir() and p.name != "__pycache__"] == []
+
+
+def test_python_3_11_keeps_importlib_metadata_below_10_2() -> None:
+    text = (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    assert """'importlib-metadata<10.2; python_version == "3.11"',""" in text
+    assert 'requires-python = ">=3.10"' in text

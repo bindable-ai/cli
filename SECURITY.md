@@ -15,10 +15,11 @@ vulnerability**. Say what you found, how to reproduce it, and which version of
   your user only (file 0600, folder 0700).
 - **Progress that is not secret**, such as which agent is current, in
   `~/.bindable/state.json` (0600).
+- **The env you chose** with `bindable config set env`, in
+  `~/.config/bindable/config.json`.
 
-The tool never prints a session, a private key or a credential. `bindable agent
-credential --print` writes a credential only to a pipe or a file, never to the
-screen.
+The tool never prints a session, a private key or a credential, and it reaches
+the system keyring only through the `keyring` library.
 
 ## What the tool sends
 

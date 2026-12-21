@@ -6,7 +6,14 @@ description = "Tag, track, and control your agents across domains and ecosystems
 readme = "README.md"
 license = "Apache-2.0"
 authors = [{ name = "Bindable AI LLC" }]
-dependencies = ["httpx>=0.27", "cryptography>=42", "keyring>=24"]
+dependencies = [
+    "httpx>=0.27",
+    "cryptography>=42",
+    "keyring>=24",
+    # keyring needs importlib-metadata on Python 3.11; 10.2 and later pull in
+    # an extra package the tool does not need, so 3.11 stays below 10.2.
+    'importlib-metadata<10.2; python_version == "3.11"',
+]
 
 [project.urls]
 Source = "https://github.com/bindable-ai/cli"

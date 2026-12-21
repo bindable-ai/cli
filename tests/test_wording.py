@@ -85,6 +85,7 @@ def test_the_shapes_are_found(text: str) -> None:
 @pytest.mark.parametrize("text", [
     "https://api.bindable-ai.com/v1/status",
     "https://mcp.bindable-ai.com/mcp",
+    "https://staging-api.bindable-ai.com/v1/status",
     "agent_id display_name public_key registration_id",
     "Tag, track, and control your agents across domains and ecosystems.",
     "release 0.19.1, P-256, UTF-8",

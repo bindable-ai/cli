@@ -146,7 +146,10 @@ DENIED = frozenset({
     "ff6ae9919d4177721d4e00298abe8b08c0719a0981be6901377039a358732d3c",
 })
 
-ALLOWED_HOSTS = frozenset({"api.bindable-ai.com", "mcp.bindable-ai.com"})
+# The public API, its public staging API (for ``bindable config set env
+# staging``), and the hosted MCP Gate. No other host of ours is named.
+ALLOWED_HOSTS = frozenset({"api.bindable-ai.com", "staging-api.bindable-ai.com",
+                           "mcp.bindable-ai.com"})
 
 SHAPES = {
     "ticket key shape": re.compile(r"\b[A-Z]{2,5}-\d{2,6}\b|\b[A-Z]{2,4}-[A-Z]{2,5}-\d{2,3}\b"),

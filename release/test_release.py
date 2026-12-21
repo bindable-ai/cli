@@ -26,7 +26,8 @@ from scan import deny_list, scan
 
 EXPECTED_WHEEL = {
     "bindable/__init__.py", "bindable/__main__.py", "bindable/_version.py", "bindable/api.py",
-    "bindable/cli.py", "bindable/commands.py", "bindable/errors.py", "bindable/handoff.py",
+    "bindable/banner.py", "bindable/cli.py", "bindable/commands.py", "bindable/config.py",
+    "bindable/errors.py", "bindable/handoff.py",
     "bindable/keys.py", "bindable/menu.py", "bindable/output.py", "bindable/py.typed",
     "bindable/store.py",
 }
