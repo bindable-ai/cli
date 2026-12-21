@@ -24,8 +24,9 @@ bindable status
 
 `brew install bindable` will work too once it is published. Run `bindable` on
 its own for the command groups, and `bindable --help` for an example of each.
-`bindable setup --client claude-code` runs the same steps in order and resumes
-where it stopped.
+`bindable setup --client claude-code --name "My agent"` runs the same steps in
+order and resumes where it stopped. With `--name`, setup uses your agent of
+that name if you have one, or creates it; it never picks another agent.
 
 ## Commands
 
@@ -104,8 +105,15 @@ bindable gate connect --agent "My agent" --client claude-code
 
 This connects the Gate to the agent (as `bindable gate install` does), then
 prints the exact command for your client. Add `--apply` and the tool runs it
-for you. Your browser then opens a Bindable approval page: choose your agent
-and approve.
+for you. Then it stops (exit code 3) and says what to do next, because the
+next step happens in your client, not in this tool:
+
+```
+Next: start Claude Code, run /mcp, choose bindable and sign in; your browser
+then opens the Bindable approval page. Then run bindable gate status --agent 'My agent'
+```
+
+On the approval page, choose your agent and approve.
 
 | Client | Command |
 | --- | --- |
@@ -116,7 +124,8 @@ and approve.
 Codex CLI and Gemini CLI are unconfirmed: Bindable has not tested them yet.
 
 `bindable gate status --agent "My agent"` shows the Gate, its state, the
-connected clients and the time of the last action.
+connected clients, the names of the MCP tools registered on the Gate, and the
+time of the last action.
 
 ## Receipts
 

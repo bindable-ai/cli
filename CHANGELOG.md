@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 (not released)
+
+- `bindable setup --name NAME` uses your agent of that name if you have one,
+  and creates it if not. It never uses another agent in its place. Every step
+  prints the agent's name beside its Agent ID.
+- `bindable gate connect` and the last step of `bindable setup` print the
+  client's command (or run it, with `--apply`), then stop with exit code 3
+  and the next step: sign in from the client, which opens the Bindable
+  approval page, then run `bindable gate status`. The tool no longer waits
+  for an approval it did not start.
+- `bindable gate status` lists the names of the MCP tools registered on the
+  Gate.
+
 ## 0.3.0 (not released)
 
 The command line tool, in its own repository. The `bindable` package now

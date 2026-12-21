@@ -343,7 +343,7 @@ def test_credential_warns_and_asks_before_replacing(run: Any, registered: str,
 def test_gate_connect_prints_the_exact_command(client: str, command: str, confirmed: bool,
                                                run: Any, registered: str) -> None:
     result = run("gate", "connect", "--agent", "Docs helper", "--client", client)
-    assert result.code == errors.OK, result.err
+    assert result.code == errors.ACTION_NEEDED, result.err
     assert f"  {command}https://mcp.bindable-ai.com/mcp" in result.out
     assert ("unconfirmed" in result.out) is (not confirmed)
 
@@ -359,7 +359,7 @@ def test_gate_connect_apply_runs_the_command(run: Any, registered: str) -> None:
         return Finished()
 
     result = run("gate", "connect", "--client", "codex", "--apply", runner=runner)
-    assert result.code == errors.OK
+    assert result.code == errors.ACTION_NEEDED
     assert ran == [["codex", "mcp", "add", "bindable", "--url", "https://mcp.bindable-ai.com/mcp"],
                    ["codex", "mcp", "login", "bindable"]]
 
@@ -374,16 +374,50 @@ def test_gate_connect_apply_stops_when_the_command_fails(run: Any, registered: s
     assert "Run it yourself to see why: claude mcp add" in result.err
 
 
-def test_gate_status(run: Any, registered: str) -> None:
+def test_gate_status(run: Any, registered: str, fake: Fake) -> None:
     before = run("gate", "status", "--agent", "Docs helper")
     assert "State:       not connected" in before.out
+    assert "Tools:       none registered" in before.out
     assert f"Next: bindable gate install --agent {registered}" in before.out
     run("gate", "connect", "--client", "claude-code")
+    fake.sign_in_from_client(registered)
     after = run("--json", "gate", "status")
     shown = after.json["result"]
     assert shown["gate"] == "Bindable MCP Gate" and shown["state"] == "connected"
     assert shown["clients"] == ["Claude Code"]
     assert "last_action_at" in shown
+
+
+def test_gate_status_lists_the_tools_by_name_only(run: Any, registered: str,
+                                                   fake: Fake) -> None:
+    run("gate", "install")
+    result = run("--json", "gate", "status", "--agent", "Docs helper")
+    assert result.json["result"]["tools"] == ["Calendar", "search_docs"]  # not old_tool
+    shown = run("gate", "status", "--agent", "Docs helper").out
+    assert "Tools:       Calendar, search_docs" in shown
+    assert "tools.example" not in shown and "old_tool" not in shown
+    (read,) = fake.calls("GET", "/v1/gates/0b9f6a1e-0000-4000-8000-0000000000aa")[:1]
+    assert read is not None
+
+
+def test_gate_status_takes_the_tools_from_the_gate_read_when_it_has_them(
+    run: Any, registered: str, fake: Fake
+) -> None:
+    run("gate", "install")
+    fake.gate_read_tools = [{"name": "from_the_gate"}]
+    result = run("--json", "gate", "status")
+    assert result.json["result"]["tools"] == ["from_the_gate"]
+    assert not fake.calls("GET", "/v1/downstream-tools")
+
+
+def test_gate_status_when_the_tools_cannot_be_read(run: Any, registered: str,
+                                                    fake: Fake) -> None:
+    run("gate", "install")
+    fake.refuse[("GET", "/v1/downstream-tools")] = (403, {"code": "forbidden",
+                                                          "message": "No."})
+    result = run("gate", "status")
+    assert result.code == errors.OK
+    assert "Tools:       could not be read" in result.out
 
 
 # ---------------------------------------------------------------- receipt
@@ -433,12 +467,110 @@ def test_receipt_show_signed_out(run: Any) -> None:
 def test_setup_with_a_credential(run: Any, fake: Fake) -> None:
     result = run("--json", "setup", "--client", "claude-code", "--name", "Docs helper",
                  "--with-credential")
-    assert result.code == errors.OK, result.out
+    assert result.code == errors.ACTION_NEEDED, result.out
     assert result.json["result"]["steps"]["credential"]["outcome"] == "done"
+    fake.sign_in_from_client(result.json["result"]["agent_id"])
     again = run("--json", "setup", "--client", "claude-code")
+    assert again.code == errors.OK
     outcomes = {k: v["outcome"] for k, v in again.json["result"]["steps"].items()}
     assert outcomes == {"sign in": "skipped", "create agent": "skipped",
                         "credential": "skipped", "gate connect": "skipped"}
+
+
+def _another_agent(fake: Fake, name: str, number: int) -> str:
+    from tests.conftest import recorded
+
+    agent_id = f"did:webvh:QmOther{number}:api.fake.test:agents:o"
+    fake.agents[agent_id] = {**recorded("agent"), "agent_id": agent_id, "display_name": name}
+    return agent_id
+
+
+def test_setup_name_that_is_not_the_last_agent_creates_that_agent(
+    run: Any, signed_in: Fake
+) -> None:
+    fake = signed_in
+    first = run("--json", "agent", "create", "--name", "Testing Agent")  # the last agent made
+    assert first.code == errors.OK
+    last = first.json["result"]["agent_id"]
+    result = run("--json", "setup", "--client", "claude-code", "--name", "CLI Setup agent")
+    assert result.code == errors.ACTION_NEEDED, result.out
+    made = result.json["result"]
+    assert made["agent_id"] != last and made["display_name"] == "CLI Setup agent"
+    assert made["steps"]["create agent"]["outcome"] == "done"
+    names = [json.loads(c.content)["display_name"]
+             for c in fake.calls("POST", "/v1/agent-registrations")]
+    assert names == ["Testing Agent", "CLI Setup agent"]
+    assert made["next"].endswith("bindable gate status --agent 'CLI Setup agent'")
+    assert run("--json", "status").json["result"]["agent"]["agent_id"] == made["agent_id"]
+
+
+def test_setup_name_uses_the_agent_with_that_name(run: Any, signed_in: Fake) -> None:
+    fake = signed_in
+    run("agent", "create", "--name", "Testing Agent")
+    wanted = _another_agent(fake, "CLI Setup agent", 1)
+    result = run("--json", "setup", "--client", "claude-code", "--name", "cli setup AGENT")
+    assert result.code == errors.ACTION_NEEDED, result.out
+    assert result.json["result"]["agent_id"] == wanted
+    assert result.json["result"]["steps"]["create agent"] == {
+        "outcome": "skipped", "detail": f"CLI Setup agent ({wanted}) already exists"}
+    assert len(fake.calls("POST", "/v1/agent-registrations")) == 1  # only Testing Agent
+
+
+def test_setup_name_skips_a_retired_agent_of_that_name(run: Any, fake: Fake) -> None:
+    retired = _another_agent(fake, "CLI Setup agent", 2)
+    fake.agents[retired]["state"] = "retired"
+    result = run("--json", "setup", "--client", "claude-code", "--name", "CLI Setup agent")
+    assert result.json["result"]["agent_id"] != retired
+    assert result.json["result"]["steps"]["create agent"]["outcome"] == "done"
+
+
+def test_setup_name_shared_by_two_agents_stops(run: Any, signed_in: Fake) -> None:
+    _another_agent(signed_in, "Twin", 3)
+    _another_agent(signed_in, "Twin", 4)
+    result = run("--json", "setup", "--client", "claude-code", "--name", "Twin")
+    assert result.code == errors.USAGE
+    assert result.json["error"]["code"] == "agent_ambiguous"
+    assert "bindable agent list" in result.json["error"]["message"]
+
+
+def test_setup_prints_the_name_beside_the_agent_id_in_every_step(run: Any, fake: Fake) -> None:
+    result = run("setup", "--client", "claude-code", "--name", "CLI Setup agent")
+    agent_id = next(iter(fake.agents))
+    steps = [line for line in result.out.splitlines() if line.startswith("[")]
+    assert len(steps) == 4
+    for line in steps:
+        if agent_id in line:
+            assert f"CLI Setup agent ({agent_id})" in line
+    assert all(f"CLI Setup agent ({agent_id})" in line for line in steps[1:])
+    assert f"Agent: CLI Setup agent ({agent_id})" in result.out
+
+
+def test_setup_apply_runs_the_client_command_then_stops(run: Any, fake: Fake) -> None:
+    ran: list[list[str]] = []
+
+    class Finished:
+        returncode = 0
+
+    def runner(words: list[str], check: bool) -> Finished:
+        ran.append(words)
+        return Finished()
+
+    result = run("--json", "setup", "--client", "claude-code", "--name", "Docs helper",
+                 "--apply", runner=runner)
+    assert result.code == errors.ACTION_NEEDED
+    assert ran == [["claude", "mcp", "add", "--transport", "http", "--scope", "user",
+                    "bindable", "https://mcp.bindable-ai.com/mcp"]]
+    assert result.json["result"]["applied"] is True
+    assert result.json["result"]["next"].startswith(
+        "Next: start Claude Code, run /mcp, choose bindable and sign in;")
+
+
+def test_version_is_0_4_0() -> None:
+    from bindable import __version__
+
+    assert __version__ == "0.4.0"
+    text = (Path(__file__).parent.parent / "pyproject.toml").read_text("utf-8")
+    assert '\nversion = "0.4.0"\n' in text
 
 
 # ---------------------------------------------------------------- waiting

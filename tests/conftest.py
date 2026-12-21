@@ -1,9 +1,11 @@
 """A recorded fake of the Bindable API, and a way to run the tool against it.
 
 The fake replays the answers in ``recorded/api.json``. It also plays the
-person in the browser: after a set number of checks it signs them in,
-accepts the agent's registration, or approves a client's connection. The
-tool itself never makes those calls, and ``test_never_accepts`` proves it.
+person in the browser: after a set number of checks it signs them in or
+accepts the agent's registration. A client's connection is approved only when
+a test calls ``sign_in_from_client``, as the person does from the client; the
+tool never waits for it. The tool itself never makes those calls, and
+``test_never_accepts`` proves it.
 """
 
 from __future__ import annotations
@@ -43,13 +45,18 @@ class Fake:
     registration_expires: bool = False
     accept_offered: bool = True
     accept_after: int = 1
-    approve_after: int = 2
-    approving: bool = True
     hosted_gate: bool = True
     agents: dict[str, dict[str, Any]] = field(default_factory=dict)
     opened: dict[str, dict[str, Any]] = field(default_factory=dict)
     authority: set[str] = field(default_factory=set)
     connections: list[dict[str, Any]] = field(default_factory=list)
+    tools: list[dict[str, Any]] = field(default_factory=lambda: [
+        {"name": "search_docs", "mcp_url": "https://tools.example/docs", "removed_at": None},
+        {"name": "Calendar", "mcp_url": "https://tools.example/cal", "removed_at": None},
+        {"name": "old_tool", "mcp_url": "https://tools.example/old",
+         "removed_at": "2026-12-01T00:00:00Z"},
+    ])
+    gate_read_tools: list[dict[str, Any]] | None = None
     credential: dict[str, Any] | None = None
     issued: int = 0
     refuse: dict[tuple[str, str], tuple[int, dict[str, Any]]] = field(default_factory=dict)
@@ -76,11 +83,9 @@ class Fake:
             agent.update(agent_id=agent_id, did=agent_id, display_name=opened["display_name"])
             self.agents[agent_id] = agent
 
-    def maybe_approve(self, agent_id: str) -> None:
-        if not self.approving:
-            return
-        approved = any(c["agent_id"] == agent_id for c in self.connections)
-        if self._count(f"approve {agent_id}") > self.approve_after and not approved:
+    def sign_in_from_client(self, agent_id: str) -> None:
+        """The person signs in from the client and approves the connection."""
+        if not any(c["agent_id"] == agent_id for c in self.connections):
             connection = recorded("connection")
             connection["agent_id"] = agent_id
             self.connections.append(connection)
@@ -183,12 +188,22 @@ class Fake:
                 gates = []
             return httpx.Response(200, json={"gates": gates, "has_more": False,
                                              "next_cursor": None})
+        if method == "GET" and path.startswith("/v1/gates/"):
+            gate = recorded("hosted_gate")
+            if path.removeprefix("/v1/gates/") != gate["gate_id"]:
+                return _refusal(404, "gate_not_found")
+            gate.update(authority_history=[], credentials=[])
+            if self.gate_read_tools is not None:
+                gate["tools"] = self.gate_read_tools
+            return httpx.Response(200, json=gate)
+        if (method, path) == ("GET", "/v1/downstream-tools"):
+            return httpx.Response(200, json={"tools": self.tools, "has_more": False,
+                                             "next_cursor": None})
         if method == "POST" and path.startswith("/v1/gates/") and path.endswith("/authority"):
             self.authority.add(body["agent_id"])
             return httpx.Response(201, json={"agent_id": body["agent_id"]})
         if (method, path) == ("GET", "/v1/agent-app-connections"):
             agent_id = request.url.params.get("agent_id", "")
-            self.maybe_approve(agent_id)
             mine = [c for c in self.connections if c["agent_id"] == agent_id]
             return httpx.Response(200, json={"connections": mine})
         if method == "GET" and path.startswith("/v1/receipts/") and path.endswith("/public"):

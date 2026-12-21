@@ -106,14 +106,18 @@ def resolve_agent(ctx: Context, given: str | None) -> str:
                 code="agent_ambiguous")
 
 
+def _named(agents: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
+    """The agents that are not retired and carry this name (any case)."""
+    wanted = name.strip().casefold()
+    return [a for a in agents if str(a.get("display_name") or "").strip().casefold() == wanted
+            and a.get("state") != "retired"]
+
+
 def _agent_by_id_or_name(ctx: Context, given: str) -> dict[str, Any]:
     """An agent in the list, by its Agent ID or by its name (any case)."""
     agents = list(_pages(ctx, "/v1/agents", "agents"))
     wanted = given.strip()
-    found = [a for a in agents if a.get("agent_id") == wanted]
-    if not found:
-        found = [a for a in agents if str(a.get("display_name") or "").casefold()
-                 == wanted.casefold() and a.get("state") != "retired"]
+    found = [a for a in agents if a.get("agent_id") == wanted] or _named(agents, wanted)
     if len(found) == 1:
         return found[0]
     if len(found) > 1:
@@ -121,6 +125,24 @@ def _agent_by_id_or_name(ctx: Context, given: str) -> dict[str, Any]:
                     "run: bindable agent list", code="agent_ambiguous")
     raise Usage(f"No agent {given!r} in this Account. Run: bindable agent list",
                 code="agent_unknown")
+
+
+def label(name: Any, agent_id: str) -> str:
+    """An agent as people read it: its name, then its Agent ID."""
+    return f"{name} ({agent_id})" if name else agent_id
+
+
+def _name_of(ctx: Context, agent_id: str) -> str | None:
+    detail = ctx.api.call("GET", path("/v1/agents/{}", agent_id), missing_is_none=True) or {}
+    name = detail.get("display_name")
+    return str(name) if name else None
+
+
+def _as_argument(name: str | None, agent_id: str) -> str:
+    """How to name the agent in a command to type: its name if it has one."""
+    import shlex
+
+    return shlex.quote(name) if name else agent_id
 
 
 def _hosted_gate(gates: Iterator[dict[str, Any]]) -> dict[str, Any] | None:
@@ -489,15 +511,35 @@ def gate_install(ctx: Context, *, agent: str | None, gate: str = "hosted-mcp") -
     )
 
 
+# What the person does next in each client. The client, not this tool, starts
+# the sign-in that opens the Bindable approval page.
+SIGN_IN_IN_CLIENT = {
+    "claude-code": "start Claude Code, run /mcp, choose bindable and sign in",
+    "codex": "run codex mcp login bindable and sign in",
+    "gemini": "start Gemini CLI, run /mcp auth bindable and sign in",
+}
+
+
+def connect_next(client: str, name: str | None, agent_id: str) -> str:
+    """The next step after the client command, for the person to do."""
+    return (f"Next: {SIGN_IN_IN_CLIENT[client]}; your browser then opens the Bindable "
+            "approval page. Then run bindable gate status --agent "
+            f"{_as_argument(name, agent_id)}")
+
+
 def gate_connect(ctx: Context, *, agent: str | None, client: str, apply: bool = False,
                  runner: Any = None) -> Result:
     """Print the exact command that adds the Gate to the client (or run it, with
-    ``--apply``), then wait while the person approves the connection in the
-    browser page the client opens."""
+    ``--apply``), then stop with what the person does next in the client.
+
+    The tool never waits here: the approval page opens only after the person
+    signs in from the client, which this tool does not start.
+    """
     if client not in CLIENTS:
         raise Usage(f"Choose a client: bindable gate connect --client "
                     f"{'|'.join(CLIENTS)}", code="client_unknown")
     agent_id = resolve_agent(ctx, agent)
+    name = _name_of(ctx, agent_id)
     mine = _hosted_gate(_pages(ctx, "/v1/gates", "gates", {"agent_id": agent_id}))
     if mine is None:  # connect installs the Gate first, as gate install would
         installed = gate_install(ctx, agent=agent_id)
@@ -509,13 +551,7 @@ def gate_connect(ctx: Context, *, agent: str | None, client: str, apply: bool = 
                        code="gate_not_installed")
     commands = client_commands(client, _gate_url(mine))
     confirmed = client in CONFIRMED_CLIENTS
-
-    def connections() -> list[dict[str, Any]]:
-        answer = ctx.api.call("GET", "/v1/agent-app-connections",
-                              params={"agent_id": agent_id}) or {}
-        return [c for c in answer.get("connections") or [] if isinstance(c, dict)]
-
-    before = {c.get("connection_id") for c in connections()}
+    ctx.out.say(f"Agent: {label(name, agent_id)}")
     if not confirmed:
         ctx.out.say(f"Note: {CLIENTS[client]} through the hosted MCP Gate is unconfirmed: "
                     "Bindable has not tested it yet.")
@@ -527,27 +563,11 @@ def gate_connect(ctx: Context, *, agent: str | None, client: str, apply: bool = 
         ctx.out.say(f"Add the Gate to {CLIENTS[client]} (or run this again with --apply):")
         for command in commands:
             ctx.out.say(f"  {command}")
-    if client == "claude-code":
-        ctx.out.say("Then start Claude Code, run /mcp, choose bindable and sign in.")
-    ctx.out.say("Your browser opens a Bindable approval page: choose this agent and approve.")
-
-    def check() -> Pending | Done[dict[str, Any]]:
-        new = [c for c in connections() if c.get("connection_id") not in before]
-        if new:
-            return Done(new[0])
-        return Pending("waiting_for_approval")
-
-    connection = hand_off(
-        ctx.out, ctx.wait, step="approve_connection", what="Approve the connection",
-        url=None, check=check,
-        extra={"commands": commands, "client": client, "confirmed": confirmed},
-    )
+    following = connect_next(client, name, agent_id)
     return Result(
-        {"agent_id": agent_id, "client": client, "commands": commands, "applied": apply,
-         "confirmed": confirmed, "client_name": connection.get("client_name")},
-        [f"{CLIENTS[client]} is connected to this agent through the hosted MCP Gate.",
-         "Run a task. Each tool call through the Gate is tracked.",
-         f"Next: bindable gate status --agent {agent_id}"],
+        {"agent_id": agent_id, "display_name": name, "client": client, "commands": commands,
+         "applied": apply, "confirmed": confirmed, "next": following},
+        [following], errors.ACTION_NEEDED,
     )
 
 
@@ -570,6 +590,26 @@ def _run_client_command(command: str, runner: Any = None) -> None:
                    f"see why: {command}", code="client_command_failed")
 
 
+def gate_tools(ctx: Context, gate: dict[str, Any]) -> list[str] | None:
+    """The names of the MCP tools registered on the Gate, from the Gate read.
+
+    When the Gate read carries no tool list, the tools come from the list of
+    MCP tools registered for the Account, which the hosted MCP Gate serves.
+    None when Bindable refuses to say.
+    """
+    try:
+        read = ctx.api.call("GET", path("/v1/gates/{}", str(gate.get("gate_id"))),
+                            missing_is_none=True) or {}
+        rows = read.get("tools")
+        if not isinstance(rows, list):
+            rows = list(_pages(ctx, "/v1/downstream-tools", "tools"))
+    except Refused:
+        return None
+    names = {str(t["name"]) for t in rows
+             if isinstance(t, dict) and t.get("name") and not t.get("removed_at")}
+    return sorted(names, key=str.casefold)
+
+
 def gate_status(ctx: Context, *, agent: str | None) -> Result:
     """The agent's Gate: its name, state, connected clients and last action."""
     agent_id = resolve_agent(ctx, agent)
@@ -584,14 +624,17 @@ def gate_status(ctx: Context, *, agent: str | None) -> Result:
     used = sorted(str(c["last_used_at"]) for c in live if c.get("last_used_at"))
     last = used[-1] if used else None
     state = "connected" if mine else "not connected"
+    tools = gate_tools(ctx, mine) if mine else []
+    shown = "could not be read" if tools is None else (", ".join(tools) or "none registered")
     result = {"agent_id": agent_id, "display_name": listed.get("display_name"),
               "gate": mine.get("display_name") if mine else None, "state": state,
               "url": _gate_url(mine) if mine else None, "clients": clients,
-              "last_action_at": last}
-    lines = [f"Agent:       {listed.get('display_name') or '?'} ({agent_id})",
+              "tools": tools, "last_action_at": last}
+    lines = [f"Agent:       {label(listed.get('display_name'), agent_id)}",
              f"Gate:        {mine.get('display_name') if mine else 'none'}",
              f"State:       {state}",
              f"Clients:     {', '.join(clients) or 'none'}",
+             f"Tools:       {shown}",
              f"Last action: {last or 'none yet'}"]
     if not mine:
         lines.append(f"Next: bindable gate install --agent {agent_id}")
@@ -766,10 +809,15 @@ def status(ctx: Context) -> Result:
 
 
 def setup(ctx: Context, *, name: str | None, client: str | None,
-          choose_client: Any = None, with_credential: bool = False) -> Result:
-    """Sign in, create the agent, give it a credential if its client needs one,
-    and connect the Gate, in order. Each step says done or skipped, so running
-    it again resumes where it stopped."""
+          choose_client: Any = None, with_credential: bool = False, apply: bool = False,
+          runner: Any = None) -> Result:
+    """Sign in, find or create the agent, give it a credential if asked, and
+    print the client command, in order. Each step says done, skipped or action
+    needed, so running it again resumes where it stopped.
+
+    The last step stops with exit 3: the person signs in from the client, which
+    opens the Bindable approval page. The tool does not wait for that.
+    """
     steps: dict[str, Any] = {}
 
     def report(number: int, title: str, outcome: str, detail: str = "") -> None:
@@ -790,44 +838,82 @@ def setup(ctx: Context, *, name: str | None, client: str | None,
     report(1, "sign in", "skipped" if signed.result.get("already") else "done",
            str(signed.result.get("full_name") or ""))
 
-    agent_id = _current_registered(ctx)
-    if agent_id is None:
-        if not name:
-            waiting = sorted((ctx.state().get("registrations") or {}).keys())
-            if len(waiting) == 1:
-                name = waiting[0]
-            elif ctx.out.interactive:
-                name = ctx.out.ask_text("Name for the agent")
-            else:
-                raise Usage("Give the agent a name: bindable setup --client "
-                            f"{client} --name NAME", code="name_missing")
-        created = agent_register(ctx, name=name or "")
-        agent_id = str(created.result["agent_id"])
-        report(2, "create agent", "done", agent_id)
-    else:
-        report(2, "create agent", "skipped", f"already created: {agent_id}")
+    agent_id, agent_name = _setup_agent(ctx, name=name, client=client, report=report)
+    who = label(agent_name, agent_id)
 
     detail = ctx.api.call("GET", path("/v1/agents/{}", agent_id)) or {}
     held = detail.get("credential")
     if isinstance(held, dict) and not held.get("revoked_at"):
-        report(3, "credential", "skipped", "the agent has one")
+        report(3, "credential", "skipped", f"{who} has one")
     elif not with_credential:
         report(3, "credential", "skipped",
-               f"{CLIENTS[client]} signs in through the Gate; add --with-credential to issue one")
+               f"{who}: {CLIENTS[client]} signs in through the Gate; "
+               "add --with-credential to issue one")
     else:
         agent_credential(ctx, agent=agent_id, replace=False)
-        report(3, "credential", "done", f"kept in {ctx.store.where}")
+        report(3, "credential", "done", f"{who}, kept in {ctx.store.where}")
 
+    result: dict[str, Any] = {"agent_id": agent_id, "display_name": agent_name,
+                              "client": client, "steps": steps}
     answer = ctx.api.call("GET", "/v1/agent-app-connections",
                           params={"agent_id": agent_id}) or {}
     if [c for c in answer.get("connections") or [] if not c.get("ended_at")]:
-        report(4, "gate connect", "skipped", "an app is already connected")
-    else:
-        gate_connect(ctx, agent=agent_id, client=client)
-        report(4, "gate connect", "done", CLIENTS[client])
+        report(4, "gate connect", "skipped", f"{who}: an app is already connected")
+        return Result(result, ["", "Set up. Run a task; then: bindable gate status --agent "
+                               f"{_as_argument(agent_name, agent_id)}"])
+    connected = gate_connect(ctx, agent=agent_id, client=client, apply=apply, runner=runner)
+    report(4, "gate connect", "action needed",
+           f"{who}: sign in from {CLIENTS[client]} to finish")
+    result.update(commands=connected.result["commands"], applied=apply,
+                  next=connected.result["next"])
+    return Result(result, connected.lines, errors.ACTION_NEEDED)
 
-    return Result({"agent_id": agent_id, "client": client, "steps": steps},
-                  ["", "Set up. Run a task; then: bindable gate status"])
+
+def _setup_agent(ctx: Context, *, name: str | None, client: str,
+                 report: Any) -> tuple[str, str | None]:
+    """Step 2 of setup: the agent named ``--name`` if the Account has one, else a
+    new agent by that name. Never another agent. Without ``--name``, the agent
+    this machine is using."""
+    if name and name.strip():
+        name = name.strip()
+        found = _named(list(_pages(ctx, "/v1/agents", "agents")), name)
+        if len(found) > 1:
+            raise Usage(f"Several agents are named {name!r}. Run: bindable agent list, then "
+                        "set up with a name only one agent has.", code="agent_ambiguous")
+        if found:
+            agent_id = str(found[0]["agent_id"])
+            agent_name = str(found[0].get("display_name") or name)
+            _use(ctx, agent_id)
+            report(2, "create agent", "skipped",
+                   f"{label(agent_name, agent_id)} already exists")
+            return agent_id, agent_name
+    else:
+        current = _current_registered(ctx)
+        if current is not None:
+            current_name = _name_of(ctx, current)
+            report(2, "create agent", "skipped",
+                   f"this machine uses {label(current_name, current)}")
+            return current, current_name
+        waiting = sorted((ctx.state().get("registrations") or {}).keys())
+        if len(waiting) == 1:
+            name = waiting[0]
+        elif ctx.out.interactive:
+            name = ctx.out.ask_text("Name for the agent")
+        else:
+            raise Usage("Give the agent a name: bindable setup --client "
+                        f"{client} --name NAME", code="name_missing")
+    created = agent_register(ctx, name=name or "")
+    agent_id = str(created.result["agent_id"])
+    agent_name = str(created.result.get("display_name") or name)
+    report(2, "create agent", "done", label(agent_name, agent_id))
+    return agent_id, agent_name
+
+
+def _use(ctx: Context, agent_id: str) -> None:
+    """Make this the agent later commands on this machine are for."""
+    state = ctx.state()
+    state["current_agent"] = agent_id
+    ctx.store.save_state(state)
 
 
 def _current_registered(ctx: Context) -> str | None:

@@ -71,7 +71,7 @@ COMMANDS = [
             'bindable gate install --agent "Docs helper"'),
     Command("gate connect", "gate", "Add the Gate to Claude Code, Codex or Gemini",
             'bindable gate connect --agent "Docs helper" --client claude-code'),
-    Command("gate status", "gate", "Show the Gate, its state, clients and last action",
+    Command("gate status", "gate", "Show the Gate, its state, clients, tools and last action",
             'bindable gate status --agent "Docs helper"'),
     Command("receipt verify", "receipt", "Ask Bindable to verify a Receipt",
             "bindable receipt verify receipt.json"),
@@ -80,7 +80,7 @@ COMMANDS = [
             "bindable config set env staging"),
     Command("config show", "config", "Show the env and where it comes from",
             "bindable config show"),
-    Command("setup", "more", "Sign in, create an agent and connect the Gate, in order",
+    Command("setup", "more", "Sign in, find or create the agent and connect the Gate, in order",
             "bindable setup --client claude-code --name \"Docs helper\""),
     Command("status", "more", "Where this machine stands, and the next step",
             "bindable status"),
@@ -222,6 +222,8 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--name", help="the agent's name")
     setup.add_argument("--with-credential", action="store_true",
                        help="also issue an agent credential")
+    setup.add_argument("--apply", action="store_true",
+                       help="run the client's command instead of printing it")
     _leaf(sub, "status", "status")
     _leaf(sub, "doctor", "doctor")
     _leaf(sub, "menu", "menu")
@@ -395,7 +397,8 @@ def _dispatch(ctx: commands.Context, args: argparse.Namespace, words: str,
     if words == "setup":
         return commands.setup(ctx, name=args.name, client=args.client,
                               choose_client=lambda: _pick_client(ctx),
-                              with_credential=args.with_credential)
+                              with_credential=args.with_credential, apply=args.apply,
+                              runner=runner)
     raise Usage(f"Unknown command: bindable {words}. Run: bindable --help")
 
 

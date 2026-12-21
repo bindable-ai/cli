@@ -274,33 +274,49 @@ def test_gate_install_with_no_agent(run: Any, signed_in: Fake) -> None:
 # ---------------------------------------------------------------- gate connect
 
 
-def test_gate_connect_claude_code_prints_the_command_and_waits(
+CLAUDE_NEXT = ("Next: start Claude Code, run /mcp, choose bindable and sign in; your browser "
+               "then opens the Bindable approval page. Then run bindable gate status --agent "
+               "'Docs helper'")
+
+
+def test_gate_connect_claude_code_prints_the_command_and_stops(
     run: Any, registered: str, fake: Fake
 ) -> None:
     assert run("gate", "install").code == errors.OK
     result = run("--json", "gate", "connect", "--client", "claude-code")
-    assert result.code == errors.OK
+    assert result.code == errors.ACTION_NEEDED == 3
     assert result.json["result"]["commands"] == [
         "claude mcp add --transport http --scope user bindable https://mcp.bindable-ai.com/mcp"
     ]
+    assert result.json["result"]["next"] == CLAUDE_NEXT
     assert "claude mcp add" in result.err
-    assert result.json["result"]["client_name"] == "Claude Code"
+    shown = run("gate", "connect", "--client", "claude-code")
+    assert shown.out.splitlines()[-1] == CLAUDE_NEXT
+
+
+def test_gate_connect_never_waits_for_the_client(run: Any, registered: str, fake: Fake) -> None:
+    slept: list[float] = []
+    result = run("gate", "connect", "--client", "claude-code", slept=slept)
+    assert result.code == errors.ACTION_NEEDED
+    assert slept == []
+    assert "Waiting" not in result.out + result.err
+    assert not fake.calls("GET", "/v1/agent-app-connections")
 
 
 def test_gate_connect_codex_commands(run: Any, registered: str, fake: Fake) -> None:
     run("gate", "install")
-    fake.approve_after = 9
-    result = run("--json", "--no-wait", "gate", "connect", "--client", "codex")
-    assert result.code == errors.WAITING
-    assert result.json["error"]["commands"] == [
+    result = run("--json", "gate", "connect", "--client", "codex")
+    assert result.code == errors.ACTION_NEEDED
+    assert result.json["result"]["commands"] == [
         "codex mcp add bindable --url https://mcp.bindable-ai.com/mcp",
         "codex mcp login bindable",
     ]
+    assert result.json["result"]["next"].startswith("Next: run codex mcp login bindable")
 
 
 def test_gate_connect_installs_the_gate_first(run: Any, registered: str, fake: Fake) -> None:
     result = run("--json", "gate", "connect", "--client", "claude-code")
-    assert result.code == errors.OK, result.out
+    assert result.code == errors.ACTION_NEEDED, result.out
     assert registered in fake.authority
 
 
@@ -374,12 +390,11 @@ def test_status_signed_out_names_the_next_step(run: Any, fake: Fake) -> None:
 
 
 def test_status_through_every_step(run: Any, registered: str, fake: Fake) -> None:
-    fake.approving = False  # the person approves only once the client asks
     assert run("--json", "status").json["result"]["next"] == "bindable gate install"
     run("gate", "install")
     assert run("--json", "status").json["result"]["next"].startswith("bindable gate connect")
-    fake.approving = True
-    assert run("gate", "connect", "--client", "claude-code").code == errors.OK
+    assert run("gate", "connect", "--client", "claude-code").code == errors.ACTION_NEEDED
+    fake.sign_in_from_client(registered)
     done = run("--json", "status").json["result"]
     assert done["next"] is None
     assert done["agent"]["connected_apps"] == ["Claude Code"]
@@ -397,17 +412,41 @@ def test_status_when_bindable_cannot_be_reached(run: Any, fake: Fake) -> None:
 
 def test_setup_runs_every_step_in_order(run: Any, fake: Fake) -> None:
     result = run("--json", "setup", "--name", "Docs helper", "--client", "claude-code")
-    assert result.code == errors.OK, result.out
+    assert result.code == errors.ACTION_NEEDED, result.out
     steps = result.json["result"]["steps"]
     assert {k: v["outcome"] for k, v in steps.items()} == {
         "sign in": "done", "create agent": "done", "credential": "skipped",
-        "gate connect": "done"}
+        "gate connect": "action needed"}
     said = [line.split(":")[0] for line in result.err.splitlines() if line.startswith("[")]
     assert said == ["[1/4] sign in", "[2/4] create agent", "[3/4] credential",
                     "[4/4] gate connect"]
     order = [r.url.path for r in fake.requests if r.method == "POST"]
     assert order.index("/v1/cli-sign-ins") < order.index("/v1/agent-registrations")
     assert any(p.endswith("/authority") for p in order)
+
+
+def test_setup_step_4_prints_the_command_and_stops_with_the_next_step(
+    run: Any, fake: Fake
+) -> None:
+    result = run("setup", "--name", "Docs helper", "--client", "claude-code")
+    assert result.code == errors.ACTION_NEEDED
+    lines = result.out.splitlines()
+    assert ("  claude mcp add --transport http --scope user bindable "
+            "https://mcp.bindable-ai.com/mcp") in lines
+    assert lines[-1] == CLAUDE_NEXT
+    after_step_3 = lines[next(i for i, line in enumerate(lines) if line.startswith("[3/4]")):]
+    assert not [line for line in after_step_3 if "Waiting" in line]
+    assert len(fake.calls("GET", "/v1/agent-app-connections")) == 1  # one look, no polling
+
+
+def test_setup_finishes_once_the_client_is_signed_in(run: Any, fake: Fake) -> None:
+    first = run("--json", "setup", "--name", "Docs helper", "--client", "claude-code")
+    assert first.code == errors.ACTION_NEEDED
+    fake.sign_in_from_client(first.json["result"]["agent_id"])
+    again = run("--json", "setup", "--name", "Docs helper", "--client", "claude-code")
+    assert again.code == errors.OK
+    assert again.json["result"]["steps"]["gate connect"]["outcome"] == "skipped"
+    assert len(fake.opened) == 1
 
 
 def test_setup_resumes_where_it_stopped(run: Any, fake: Fake) -> None:
@@ -417,7 +456,8 @@ def test_setup_resumes_where_it_stopped(run: Any, fake: Fake) -> None:
     assert first.code == errors.WAITING
     assert first.json["error"]["step"] == "accept_accountability"
     second = run("--json", "setup", "--client", "codex")
-    assert second.code == errors.OK
+    assert second.code == errors.ACTION_NEEDED
+    assert second.json["result"]["steps"]["create agent"]["outcome"] == "done"
     assert len(fake.calls("POST", "/v1/cli-sign-ins")) == 1
 
 
@@ -525,7 +565,9 @@ def test_gate_commands_work_with_a_developer_key_from_the_environment(
     agent_id = "did:webvh:QmKey:api.fake.test:agents:k"
     fake.agents[agent_id] = {**recorded("agent"), "agent_id": agent_id, "display_name": "k"}
     assert run("--json", "gate", "install").code == errors.OK
-    assert run("--json", "gate", "connect", "--client", "claude-code").code == errors.OK
+    assert run("--json", "gate", "connect", "--client", "claude-code").code == \
+        errors.ACTION_NEEDED
+    fake.sign_in_from_client(agent_id)
     status = run("--json", "status").json["result"]
     assert status["api_key"] is True and status["next"] is None
     assert "session-token-from-the-fake" not in run("status").out

@@ -1,6 +1,6 @@
 [project]
 name = "bindable"
-version = "0.3.0"
+version = "0.4.0"
 requires-python = ">=3.10"
 description = "Tag, track, and control your agents across domains and ecosystems."
 readme = "README.md"
