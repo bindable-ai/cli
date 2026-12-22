@@ -1,0 +1,137 @@
+{
+  "_about": "Answers of the Bindable API as the fake replays them. 'status' is a recording of the public GET /v1/status on 2026-12-17. The others follow the shapes in the published API description and the terminal sign-in contract, with made-up values.",
+  "status": {
+    "landscape": "production",
+    "region": "Central US",
+    "version": "0.19.1",
+    "build": "586cef1",
+    "health": "ok",
+    "time": "2026-12-17T23:41:27.848Z"
+  },
+  "me": {
+    "user_id": "7d1c9d2e-0000-4000-8000-000000000001",
+    "full_name": "Ada Example",
+    "full_name_confirmed": true,
+    "email": "ada@example.com",
+    "email_verified_at": "2026-12-01T10:00:00Z",
+    "phone": "+15550100",
+    "phone_verified_at": "2026-12-01T10:01:00Z",
+    "product_updates": false,
+    "accounts": [
+      {
+        "account_id": "acct-1",
+        "name": "Ada's Account"
+      }
+    ]
+  },
+  "cli_sign_in_started": {
+    "sign_in_id": "3f1c0000-0000-4000-8000-000000000001",
+    "link": "https://site.example/v1/cli/sign-in#token=link-token-from-the-fake",
+    "poll_token": "poll-token-from-the-fake-0123456789abcdefghij",
+    "confirmation_code": "K7QM-2XPA",
+    "expires_at": "2999-12-17T14:10:00Z",
+    "interval": 5
+  },
+  "registration_opened": {
+    "registration_id": "reg_1",
+    "agent_id": "did:webvh:QmExample1:api.bindable-ai.com:agents:a1",
+    "did_web": "did:web:api.bindable-ai.com:agents:a1",
+    "display_name": "",
+    "expires_at": "2026-12-18T23:41:00Z",
+    "accept_url": "https://site.example/v1/agents/accept?registration=reg_1"
+  },
+  "agent": {
+    "agent_id": "",
+    "did": "",
+    "did_web": "did:web:api.bindable-ai.com:agents:a1",
+    "scid": "QmExample1",
+    "display_name": "",
+    "state": "active",
+    "public": false,
+    "published_at": null,
+    "history_url": null,
+    "did_document_url": null,
+    "keys": [],
+    "agent_key_ids": [],
+    "mode": "observe",
+    "bindings": [],
+    "credential": null,
+    "gates": [],
+    "created_at": "2026-12-17T23:42:00Z",
+    "agent_signature_required": false,
+    "show_name_publicly": false,
+    "last_offline_period": null
+  },
+  "hosted_gate": {
+    "gate_id": "0b9f6a1e-0000-4000-8000-0000000000aa",
+    "display_name": "Bindable MCP Gate",
+    "bindable_operated": true,
+    "authority": null,
+    "credential": null,
+    "reporting_window_ends_at": null,
+    "mcp_urls": {
+      "url": "https://mcp.bindable-ai.com/mcp",
+      "test": "https://mcp.bindable-ai.com/mcp",
+      "live": "https://mcp.bindable-ai.com/mcp"
+    }
+  },
+  "connection": {
+    "connection_id": "5e0c1f00-0000-4000-8000-0000000000c1",
+    "agent_id": "",
+    "client_name": "Claude Code",
+    "client_id": "https://claude.example/client",
+    "client_id_host": "claude.example",
+    "resource": "https://mcp.bindable-ai.com/mcp",
+    "created_at": "2026-12-17T23:45:00Z",
+    "last_used_at": null,
+    "ended_at": null,
+    "ended_because": null
+  },
+  "credential_issued": {
+    "agent_credential": "bnd_ag_testvalueONLYinthefake",
+    "issued_at": "2026-12-17T23:46:00Z",
+    "revoked_at": null
+  },
+  "verified": {
+    "record_kind": "receipt",
+    "hash_valid": true,
+    "signature_valid": true,
+    "verified": true,
+    "statement": "Example statement for a record that verifies."
+  },
+  "not_verified": {
+    "record_kind": "receipt",
+    "hash_valid": false,
+    "signature_valid": true,
+    "verified": false,
+    "statement": "Example statement for a record that does not verify."
+  },
+  "pair_verified": {
+    "receipt": {
+      "verified": true
+    },
+    "trackpoint": {
+      "verified": true
+    },
+    "receipt_linked": true,
+    "same_agent": true,
+    "verified": true,
+    "agent_did": "did:webvh:QmExample1:api.bindable-ai.com:agents:a1",
+    "agent_statement": "Example statement about the agent.",
+    "statement": "Example statement for a pair that verifies."
+  },
+  "refusal_malformed": {
+    "code": "record_malformed",
+    "message": "Example refusal message.",
+    "request_id": "req_test_1"
+  },
+  "registration_read": {
+    "registration_id": "reg_1",
+    "state": "open",
+    "agent_id": "",
+    "did_web": "did:web:api.bindable-ai.com:agents:a1",
+    "display_name": "",
+    "expires_at": "2999-12-18T14:00:00Z",
+    "accepted_at": null
+  }
+}

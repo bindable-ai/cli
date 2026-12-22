@@ -1,0 +1,50 @@
+[project]
+name = "bindable"
+version = "0.4.0"
+requires-python = ">=3.10"
+description = "Tag, track, and control your agents across domains and ecosystems."
+readme = "README.md"
+license = "Apache-2.0"
+authors = [{ name = "Bindable AI LLC" }]
+dependencies = [
+    "httpx>=0.27",
+    "cryptography>=42",
+    "keyring>=24",
+    # keyring needs importlib-metadata on Python 3.11; 10.2 and later pull in
+    # an extra package the tool does not need, so 3.11 stays below 10.2.
+    'importlib-metadata<10.2; python_version == "3.11"',
+]
+
+[project.urls]
+Source = "https://github.com/bindable-ai/cli"
+
+[project.scripts]
+bindable = "bindable.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "mypy>=1.10", "ruff>=0.5", "build>=1.2"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["bindable"]
+
+[tool.hatch.build.targets.sdist]
+# Only what the tool is made of. The tests and the release scan are not published.
+include = ["/bindable", "/README.md", "/SECURITY.md", "/LICENSE", "/NOTICE", "/CHANGELOG.md", "/pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "release"]
+
+[tool.mypy]
+strict = true
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "SIM", "RUF", "UP", "S"]
+ignore = ["S101", "S603", "S607"]
