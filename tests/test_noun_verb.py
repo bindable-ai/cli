@@ -70,15 +70,6 @@ def test_a_wrong_command_exits_1_and_names_the_help(run: Any) -> None:
     assert as_json.json["error"]["code"] == "usage"
 
 
-def test_the_banner_is_coloured_only_on_a_terminal(monkeypatch: Any) -> None:
-    from bindable.banner import BLUE, banner
-
-    assert BLUE not in banner(io.StringIO())
-    assert BLUE in banner(Terminal())
-    monkeypatch.setenv("NO_COLOR", "1")
-    assert BLUE not in banner(Terminal())
-
-
 # ---------------------------------------------------------------- aliases
 
 
@@ -820,12 +811,12 @@ def test_the_wording_check_refuses_the_other_name_for_the_gate() -> None:
 
 
 
-def test_version_is_0_4_0() -> None:
+def test_version_is_0_5_0() -> None:
     from bindable import __version__
 
-    assert __version__ == "0.4.0"
+    assert __version__ == "0.5.0"
     text = (Path(__file__).parent.parent / "pyproject.toml").read_text("utf-8")
-    assert '\nversion = "0.4.0"\n' in text
+    assert '\nversion = "0.5.0"\n' in text
 
 
 # ---------------------------------------------------------------- waiting

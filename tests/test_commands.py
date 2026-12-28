@@ -474,7 +474,7 @@ def test_setup_needs_a_name_when_no_one_can_be_asked(run: Any, signed_in: Fake) 
 def test_no_command_prints_the_banner_and_the_groups(run: Any) -> None:
     result = run()
     assert result.code == errors.OK
-    assert "|____/|_|_| |_|" in result.out
+    assert result.out.startswith("BINDABLE AI\nTag, track,")
     assert "Tag, track, and control your agents across domains and ecosystems." in result.out
     for title in ("Auth:", "Agents:", "Gate:", "Receipts:", "Config:"):
         assert title in result.out

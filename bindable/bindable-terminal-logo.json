@@ -1,0 +1,112 @@
+{
+  "name": "Bindable terminal logo",
+  "version": 1,
+  "width": 13,
+  "height": 7,
+  "palette": {
+    "accent": "#3F73FF",
+    "letterDarkBackground": "#FFFFFF",
+    "letterLightBackground": "#0B1535",
+    "fallbackBackground": "#0B1535"
+  },
+  "rows": [
+    [
+      {
+        "role": "accent",
+        "text": "██"
+      },
+      {
+        "role": "space",
+        "text": "  "
+      },
+      {
+        "role": "letter",
+        "text": "█████▄"
+      }
+    ],
+    [
+      {
+        "role": "accent",
+        "text": "██"
+      },
+      {
+        "role": "space",
+        "text": "  "
+      },
+      {
+        "role": "letter",
+        "text": "██  ██"
+      }
+    ],
+    [
+      {
+        "role": "accent",
+        "text": "██"
+      },
+      {
+        "role": "space",
+        "text": "  "
+      },
+      {
+        "role": "letter",
+        "text": "█████"
+      }
+    ],
+    [
+      {
+        "role": "accent",
+        "text": "██"
+      },
+      {
+        "role": "space",
+        "text": "  "
+      },
+      {
+        "role": "letter",
+        "text": "██  ██"
+      }
+    ],
+    [
+      {
+        "role": "accent",
+        "text": "██"
+      },
+      {
+        "role": "space",
+        "text": "  "
+      },
+      {
+        "role": "letter",
+        "text": "█████▀"
+      },
+      {
+        "role": "space",
+        "text": " "
+      }
+    ],
+    [
+      {
+        "role": "accent",
+        "text": "██"
+      },
+      {
+        "role": "space",
+        "text": "         "
+      },
+      {
+        "role": "accent",
+        "text": "██"
+      }
+    ],
+    [
+      {
+        "role": "space",
+        "text": " "
+      },
+      {
+        "role": "accent",
+        "text": "▀█████████▀"
+      }
+    ]
+  ]
+}

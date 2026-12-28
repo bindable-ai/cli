@@ -46,6 +46,8 @@ class Stop(Exception):
         if code is not None:
             self.code = code
         self.details = {k: v for k, v in details.items() if v is not None}
+        #: More for a person to read, under the message. Not in ``--json``.
+        self.lines: list[str] = []
 
 
 class Refused(Stop):
