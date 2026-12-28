@@ -7,9 +7,6 @@ tool to your agent's first tracked action, staying in the terminal except
 where a person has to act in the browser: signing in, accepting the terms,
 accepting accountability for the agent, and approving a client's connection.
 
-> **Not released yet.** It is not on PyPI or Homebrew yet. Until it is, install
-> it from this repository: `pipx install git+https://github.com/bindable-ai/cli`
-
 ## Quick start
 
 Python 3.10 or newer.
@@ -22,8 +19,8 @@ bindable gate connect --client claude-code
 bindable status
 ```
 
-`brew install bindable` will work too once it is published. Run `bindable` on
-its own for the command groups, and `bindable --help` for an example of each.
+Homebrew: not yet. Run `bindable` on its own for the command groups, and
+`bindable --help` for an example of each.
 `bindable setup --client claude-code --name "My agent"` runs the same steps in
 order and resumes where it stopped. With `--name`, setup uses your agent of
 that name if you have one, or creates it; it never picks another agent.

@@ -2,12 +2,15 @@
 
 ## 0.5.0 (not released)
 
+- 0.5.0 replaces the earlier `bindable` library on PyPI (0.2.0 and before) with
+  the command line tool.
 - Every command for one agent (`agent show`, `agent retire`, `agent
   credential`, `gate install`, `gate connect`, `gate status`, `receipt list`)
   lets you pick it when you name none and have more than one: a numbered list
   with each agent's name, state and Gate; type the number or the name, and the
-  tool prints the chosen agent's Agent ID and web address. With one agent, it is used without asking. These
-  commands no longer go by the agent this machine used last.
+  tool prints the chosen agent's Agent ID and web address. With one agent, it
+  is used without asking. These commands no longer go by the agent this
+  machine used last.
 - With `--json` or `--no-wait`, or without a terminal, nothing is asked: the
   command stops with exit code 3 and lists the agents.
 - `bindable agent retire --yes` is refused unless you name the agent to retire.
@@ -20,7 +23,7 @@
   terminal, `NO_COLOR`, a pipe) it is one line, `BINDABLE AI`. With `--json`
   there is neither.
 
-## 0.4.0 (not released)
+## 0.4.0 (tagged, not published)
 
 - `bindable setup --name NAME` uses your agent of that name if you have one,
   and creates it if not. It never uses another agent in its place. Every step
