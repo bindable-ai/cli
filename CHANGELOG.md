@@ -10,6 +10,7 @@
   commands no longer go by the agent this machine used last.
 - With `--json` or `--no-wait`, or without a terminal, nothing is asked: the
   command stops with exit code 3 and lists the agents.
+- `bindable agent retire --yes` is refused unless you name the agent to retire.
 - `bindable receipt list` on a terminal numbers the Receipts and offers to
   show one, as `bindable receipt show ID` does.
 - The Bindable logo is at the top of `bindable`, `bindable --help`,

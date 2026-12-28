@@ -1234,7 +1234,11 @@ def agent_show(ctx: Context, *, agent: str | None) -> Result:
 
 
 def agent_retire(ctx: Context, *, agent: str | None, yes: bool) -> Result:
-    """Retire an agent. It stops it from acting, and it is permanent."""
+    """Retire an agent. It stops it from acting, and it is permanent. With
+    ``--yes`` nothing is asked, so the agent has to be named."""
+    if yes and not agent:
+        raise Usage("Name the agent to retire: bindable agent retire ID_OR_NAME --yes",
+                    code="agent_missing")
     found = _agent_by_id_or_name(ctx, agent or resolve_agent(ctx, None))
     agent_id = str(found["agent_id"])
     if found.get("state") == "retired":

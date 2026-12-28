@@ -86,7 +86,8 @@ Every command for one agent (these two, and those that take `--agent`) can be
 run without naming it. If you have one agent, it is used. If you have more, the
 tool lists them with their state, Gate, Agent ID and web address, and you type a
 number or a name. With `--json` or `--no-wait`, or without a terminal, it does
-not ask: it stops with exit code 3 and lists the agents.
+not ask: it stops with exit code 3 and lists the agents. `agent retire --yes`
+always needs the agent's name or Agent ID.
 
 Retiring an agent
 stops it from acting and is permanent, so the tool asks first (`--yes` skips the

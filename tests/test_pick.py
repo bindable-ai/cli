@@ -17,7 +17,7 @@ OLD = "did:webvh:QmFakeOld:api.fake.test:agents:old"
 #: Every command for one agent, and how to name the agent in it.
 COMMANDS: list[tuple[list[str], list[str]]] = [
     (["agent", "show"], []),
-    (["agent", "retire", "--yes"], []),
+    (["agent", "retire"], []),
     (["agent", "credential"], ["--agent"]),
     (["gate", "install"], ["--agent"]),
     (["gate", "connect", "--client", "claude-code"], ["--agent"]),
@@ -68,9 +68,11 @@ def test_the_only_agent_is_used_without_asking(
     add(signed_in, ONE, "Docs helper")
     result = run("--json", *words)
     assert result.code in (errors.OK, errors.ACTION_NEEDED), result.out
-    assert result.json["result"]["agent_id"] == ONE
-    if words[1] != "retire":
-        assert "Which agent?" not in run(*words, tty=True).out
+    if words[1] == "retire":  # it stops to ask, about this agent
+        assert ONE in result.json["error"]["message"]
+    else:
+        assert result.json["result"]["agent_id"] == ONE
+    assert "Which agent?" not in run(*words, tty=True, stdin="n\n").out
 
 
 @every_command
@@ -131,6 +133,22 @@ def test_a_shared_name_needs_the_number(run: Any, two: Fake) -> None:
     result = run("agent", "show", tty=True, stdin="mail helper\n1\n")
     assert "Several agents are named" in result.out
     assert f"Agent ID:   {ONE}" in result.out
+
+
+@pytest.mark.parametrize("count", [0, 1, 2])
+@pytest.mark.parametrize("how", ["terminal", "pipe", "json", "no-wait"])
+def test_retire_with_yes_needs_the_agent_named(
+        count: int, how: str, run: Any, signed_in: Fake) -> None:
+    for agent_id, name in [(ONE, "Docs helper"), (TWO, "Mail helper")][:count]:
+        add(signed_in, agent_id, name)
+    before = len(signed_in.calls("POST"))
+    extra = {"json": ["--json"], "no-wait": ["--no-wait"]}.get(how, [])
+    result = run(*extra, "agent", "retire", "--yes", tty=how != "pipe", stdin="1\n")
+    assert result.code == errors.ERROR
+    said = result.json["error"]["message"] if how == "json" else result.err
+    assert said.startswith("Name the agent to retire")
+    assert len(signed_in.calls("POST")) == before
+    assert all(a["state"] == "active" for a in signed_in.agents.values())
 
 
 def test_retire_still_asks_after_the_pick(run: Any, two: Fake) -> None:
