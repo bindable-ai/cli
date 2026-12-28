@@ -154,9 +154,10 @@ DENIED = frozenset({
 # denied.
 ALLOWED_WORDS = frozenset({"receipt_id", "decided_at", "action_type", "signing_key_id"})
 
-# The public API, its public staging API (for ``bindable config set env
-# staging``), and the hosted MCP Gate. No other host of ours is named.
-ALLOWED_HOSTS = frozenset({"api.bindable-ai.com", "staging-api.bindable-ai.com",
+# The public website, the public API, its public staging API (for ``bindable
+# config set env staging``), and the hosted MCP Gate. No other host of ours is
+# named.
+ALLOWED_HOSTS = frozenset({"bindable-ai.com", "api.bindable-ai.com", "staging-api.bindable-ai.com",
                            "mcp.bindable-ai.com"})
 
 SHAPES = {

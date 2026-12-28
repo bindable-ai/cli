@@ -83,6 +83,7 @@ def test_the_shapes_are_found(text: str) -> None:
 
 
 @pytest.mark.parametrize("text", [
+    "https://bindable-ai.com",
     "https://api.bindable-ai.com/v1/status",
     "https://mcp.bindable-ai.com/mcp",
     "https://staging-api.bindable-ai.com/v1/status",

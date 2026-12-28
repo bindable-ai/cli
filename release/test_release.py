@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import io
+import re
 import shutil
 import sys
 import tarfile
@@ -57,11 +58,18 @@ def test_the_clean_build_passes_and_holds_the_tool_only(tmp_path: Path) -> None:
     wheel = next(out.glob("*.whl"))
     with zipfile.ZipFile(wheel) as archive:
         names = {n for n in archive.namelist() if ".dist-info/" not in n}
+        metadata = next(archive.read(n).decode() for n in archive.namelist()
+                        if n.endswith("/METADATA"))
     assert names == EXPECTED_WHEEL
+    assert "Project-URL: Homepage, https://bindable-ai.com\n" in metadata
+    assert "Project-URL: Source, https://github.com/bindable-ai/cli\n" in metadata
+    # The README is the page on PyPI, where a link to a file beside it is broken.
+    assert re.findall(r"\]\((?!https://)[^)]*\)", metadata) == []
     with tarfile.open(next(out.glob("*.tar.gz"))) as archive:
         top = {m.name.split("/")[1] for m in archive.getmembers() if m.name.count("/")}
-    assert top <= {"bindable", "README.md", "LICENSE", "NOTICE", "CHANGELOG.md",
-                   "pyproject.toml", "PKG-INFO", "SECURITY.md", ".gitignore"}
+    # The build backend adds .gitignore by itself.
+    assert top == {"bindable", "README.md", "LICENSE", "NOTICE", "pyproject.toml",
+                   "PKG-INFO", ".gitignore"}
 
 
 @pytest.mark.parametrize("planted", [

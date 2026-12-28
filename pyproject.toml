@@ -16,6 +16,7 @@ dependencies = [
 ]
 
 [project.urls]
+Homepage = "https://bindable-ai.com"
 Source = "https://github.com/bindable-ai/cli"
 
 [project.scripts]
@@ -33,7 +34,7 @@ packages = ["bindable"]
 
 [tool.hatch.build.targets.sdist]
 # Only what the tool is made of. The tests and the release scan are not published.
-include = ["/bindable", "/README.md", "/SECURITY.md", "/LICENSE", "/NOTICE", "/CHANGELOG.md", "/pyproject.toml"]
+include = ["/bindable", "/README.md", "/LICENSE", "/NOTICE", "/pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "release"]

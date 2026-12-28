@@ -222,7 +222,7 @@ cannot accept anything for the person.
 
 ## What is kept on your machine
 
-See [SECURITY.md](SECURITY.md).
+See [SECURITY.md](https://github.com/bindable-ai/cli/blob/main/SECURITY.md).
 
 ## Development
 
@@ -237,4 +237,4 @@ wording check over every file, commit message and branch name.
 
 ## Licence
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](https://github.com/bindable-ai/cli/blob/main/LICENSE).

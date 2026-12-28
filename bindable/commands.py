@@ -223,8 +223,7 @@ def server_name(env: str) -> str:
     return SERVER_NAMES.get(env, "bindable")
 
 
-# The agent's mode as the website names it. The platform's own value for
-# Tracking is never printed.
+# The agent's mode as the website names it.
 MODES = {"observe": "Tracking", "control": "Control"}
 
 
