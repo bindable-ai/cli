@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (not released)
+## 0.5.0 — 2026-12-28
 
 - 0.5.0 replaces the earlier `bindable` library on PyPI (0.2.0 and before) with
   the command line tool.
