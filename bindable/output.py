@@ -80,7 +80,8 @@ class Output:
                        "error": error}
             print(json.dumps(payload, indent=2, sort_keys=True), file=self.out)
         else:
-            print(stop.message, file=self.err)
+            for line in (stop.message, *stop.lines):
+                print(line, file=self.err)
             request_id = stop.details.get("request_id")
             if request_id:
                 print(f"Request id, to quote if you report this: {request_id}", file=self.err)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from dataclasses import dataclass, field
@@ -107,12 +108,12 @@ def resolve_agent(ctx: Context, given: str | None) -> str:
     choices = [{"name": a.get("display_name"), "agent_id": str(a["agent_id"]),
                 "did_web": a.get("did_web"), "state": a.get("state"),
                 "gate": _gate_of(ctx, str(a["agent_id"]))} for a in agents]
-    lines = [line for number, choice in enumerate(choices, start=1)
-             for line in _choice_lines(number, choice)]
+    lines = _choice_lines(choices)
     if not asks(ctx):
-        raise NotConfirmed("\n".join(["This Account has several agents. Name one of them and "
-                                      "run the command again:", *lines]),
-                           code="agent_needed", agents=choices)
+        needed = NotConfirmed("This Account has several agents, so name one of them and run the "
+                              "command again.", code="agent_needed", agents=choices)
+        needed.lines = lines
+        raise needed
     ctx.out.say("Which agent?")
     for line in lines:
         ctx.out.say(line)
@@ -130,18 +131,20 @@ def resolve_agent(ctx: Context, given: str | None) -> str:
     if picked is None:
         raise Usage("No agent was chosen. Run the command again, or run: bindable agent list",
                     code="agent_not_chosen")
+    chosen = next(c for c in choices if c["agent_id"] == picked)
+    ctx.out.say(f"Agent ID:    {chosen['agent_id']}")
+    ctx.out.say(f"Web address: {chosen['did_web'] or '?'}")
     return picked
 
 
-def _choice_lines(number: int, choice: dict[str, Any]) -> list[str]:
-    """One agent in the list to pick from, with both its names as the website
-    shows them."""
-    lead = f"{number:>3}. "
-    pad = " " * len(lead)
-    return [f"{lead}{choice['name'] or '(no name)'}  {choice['state'] or '?'}  "
-            f"Gate: {choice['gate'] or 'none'}",
-            f"{pad}Agent ID:    {choice['agent_id']}",
-            f"{pad}Web address: {choice['did_web'] or '?'}"]
+def _choice_lines(choices: list[dict[str, Any]]) -> list[str]:
+    """The agents to pick from, one line each: number, name, state, Gate."""
+    names = [str(c["name"] or "(no name)") for c in choices]
+    states = [str(c["state"] or "?") for c in choices]
+    return [f"{i:>3}. {name.ljust(max(map(len, names)))}  {state.ljust(max(map(len, states)))}  "
+            f"{choice['gate'] or 'no Gate'}"
+            for i, (name, state, choice) in enumerate(zip(names, states, choices, strict=True),
+                                                      start=1)]
 
 
 def _number(answer: str, count: int) -> int | None:
@@ -881,13 +884,24 @@ def pick_receipt(ctx: Context, listed: Result) -> str | None:
         if not answer:
             return ""
         number = _number(answer, len(rows))
-        return str(rows[number]["receipt_id"]) if number is not None else None
+        if number is not None:
+            return str(rows[number]["receipt_id"])
+        listed_ids = {str(r["receipt_id"]).lower(): str(r["receipt_id"]) for r in rows}
+        return listed_ids.get(answer.lower()) or (answer if _is_uuid(answer) else None)
 
-    picked = _pick(ctx, "Number of a Receipt to show (Enter to leave)", find)
+    picked = _pick(ctx, "Number or ID of a Receipt to show (Enter to leave)", find)
     if picked is None:
         raise Usage("No Receipt was chosen. To see one: bindable receipt show ID",
                     code="receipt_not_chosen")
     return picked or None
+
+
+def _is_uuid(text: str) -> bool:
+    """A Receipt ID's form. One not in the list is looked up as given."""
+    try:
+        return str(uuid.UUID(text)) == text.lower()
+    except ValueError:
+        return False
 
 
 def receipt_show(ctx: Context, *, which: str) -> Result:

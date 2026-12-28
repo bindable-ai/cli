@@ -117,7 +117,8 @@ def _refusal(response: httpx.Response, signed_in: bool) -> Exception:
     request_id = body.get("request_id")
     if signed_in and response.status_code == 401:
         return NotSignedIn(
-            f"{message} The session on this machine is no longer accepted. Run: bindable login"
+            f"{message} The session on this machine is no longer accepted. "
+            "Run: bindable auth login"
         )
     return Refused(message, code=code, status=response.status_code,
                    request_id=str(request_id) if request_id else None,

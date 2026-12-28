@@ -3,11 +3,14 @@ the list."""
 
 from __future__ import annotations
 
+import ast
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from bindable import errors
+from bindable import cli, errors
 from tests.conftest import Fake, recorded
 
 ONE = "did:webvh:QmFakeOne:api.fake.test:agents:one"
@@ -85,21 +88,22 @@ def test_the_picked_agent_gives_what_naming_it_gives(
     two.credential = None
     named = run(*words, *flag, "Mail helper", tty=True)
     assert picked.code == named.code
-    assert text_after(picked.out, "Number or name: ") == named.out
+    chosen = f"Agent ID:    {TWO}\nWeb address: did:web:api.fake.test:agents:two\n"
+    assert text_after(picked.out, "Number or name: ") == chosen + named.out
     assert TWO in named.out or words[1] in ("credential", "install")
 
 
-def test_the_list_shows_name_state_gate_and_both_dids(run: Any, two: Fake) -> None:
+def test_the_list_is_one_line_each_and_the_choice_shows_both_dids(run: Any, two: Fake) -> None:
     shown = run("agent", "show", tty=True, stdin="1\n").out
     assert shown.startswith(
         "Which agent?\n"
-        "  1. Docs helper  active  Gate: none\n"
-        f"     Agent ID:    {ONE}\n"
-        "     Web address: did:web:api.fake.test:agents:one\n"
-        "  2. Mail helper  active  Gate: Bindable MCP Gate\n"
-        f"     Agent ID:    {TWO}\n"
-        "     Web address: did:web:api.fake.test:agents:two\n"
-        "Number or name: ")
+        "  1. Docs helper  active  no Gate\n"
+        "  2. Mail helper  active  Bindable MCP Gate\n"
+        "Number or name: "
+        f"Agent ID:    {ONE}\n"
+        "Web address: did:web:api.fake.test:agents:one\n"
+        "Name:       Docs helper\n")
+    assert TWO not in shown
     assert "Old helper" not in shown
 
 
@@ -147,6 +151,7 @@ def test_retire_with_yes_needs_the_agent_named(
     assert result.code == errors.ERROR
     said = result.json["error"]["message"] if how == "json" else result.err
     assert said.startswith("Name the agent to retire")
+    assert "Which agent?" not in result.out + result.err
     assert len(signed_in.calls("POST")) == before
     assert all(a["state"] == "active" for a in signed_in.agents.values())
 
@@ -172,6 +177,8 @@ def test_json_exits_3_with_the_agents(
          "did_web": "did:web:api.fake.test:agents:one"},
         {"name": "Mail helper", "agent_id": TWO, "state": "active",
          "gate": "Bindable MCP Gate", "did_web": "did:web:api.fake.test:agents:two"}]
+    assert result.json["error"]["message"] == (
+        "This Account has several agents, so name one of them and run the command again.")
     assert "Number or name" not in result.out + result.err
     assert len(two.calls("POST")) == before
 
@@ -184,8 +191,10 @@ def test_no_wait_and_no_terminal_exit_3_with_the_agents(
         two: Fake) -> None:
     result = run(*extra, *words, tty=tty, stdin="1\n")
     assert result.code == errors.ACTION_NEEDED
-    for text in ("1. Docs helper", "2. Mail helper", ONE, TWO):
-        assert text in result.err
+    assert result.err.splitlines() == [
+        "This Account has several agents, so name one of them and run the command again.",
+        "  1. Docs helper  active  no Gate",
+        "  2. Mail helper  active  Bindable MCP Gate"]
     assert "Number or name" not in result.out
 
 
@@ -198,7 +207,7 @@ def test_gate_connect_needs_the_agent_before_the_client(run: Any, two: Fake) -> 
 # ---------------------------------------------------------------- the Receipt
 
 LIST = ["receipt", "list", "--agent", "Docs helper"]
-ASK = "Number of a Receipt to show (Enter to leave): "
+ASK = "Number or ID of a Receipt to show (Enter to leave): "
 
 
 @pytest.fixture
@@ -216,6 +225,21 @@ def test_a_picked_receipt_is_shown_as_receipt_show_does(
     by_id = run("receipt", "show", receipts[number - 1], tty=True)
     assert listed.code == by_id.code == errors.OK
     assert text_after(listed.out, ASK) == by_id.out
+
+
+def test_a_receipt_is_picked_by_its_id(run: Any, receipts: list[str]) -> None:
+    listed = run(*LIST, tty=True, stdin="RCPT-2\n")
+    assert listed.code == errors.OK
+    assert text_after(listed.out, ASK) == run("receipt", "show", "rcpt-2").out
+
+
+def test_an_id_not_in_the_list_is_looked_up(run: Any, two: Fake, receipts: list[str]) -> None:
+    other = "7c0a0000-0000-4000-8000-0000000000ff"
+    listed = run(*LIST, tty=True, stdin=f"{other}\n")
+    by_id = run("receipt", "show", other, tty=True)
+    assert listed.code == by_id.code == errors.ERROR
+    assert listed.err == by_id.err
+    assert two.calls("GET", f"/v1/receipts/{other}")
 
 
 def test_the_agent_then_the_receipt(run: Any, receipts: list[str]) -> None:
@@ -254,3 +278,28 @@ def test_a_wrong_receipt_is_asked_once_more_then_exits_1(
 def test_no_receipts_nothing_to_pick(run: Any, two: Fake) -> None:
     two.track = []
     assert ASK not in run(*LIST, tty=True).out
+
+
+# ---------------------------------------------------------------- names in messages
+
+
+def test_an_ended_session_names_auth_login(run: Any, signed_in: Fake) -> None:
+    signed_in.refuse[("GET", "/v1/agents")] = (401, {"code": "session_expired",
+                                                     "message": "The session has ended."})
+    for words in (["agent", "list"], ["receipt", "list"]):
+        result = run(*words)
+        assert result.code == errors.NOT_SIGNED_IN
+        assert result.err == ("The session has ended. The session on this machine is no longer "
+                              "accepted. Run: bindable auth login\n")
+
+
+def test_no_message_uses_an_earlier_name() -> None:
+    """Only the list of commands may spell the earlier names out."""
+    old = re.compile(r"bindable (login|logout|verify|agent register)\b")
+    listed = {c.example for c in cli.COMMANDS if c.alias_of}
+    said = [(path.name, node.lineno, node.value)
+            for path in sorted(Path(cli.__file__).parent.glob("*.py"))
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and old.search(node.value) and node.value not in listed]
+    assert said == []
