@@ -279,8 +279,8 @@ def top_help() -> str:
     ]) + "\n"
 
 
-def welcome(stream: TextIO) -> str:
-    return "\n".join([banner(stream).rstrip("\n"), TAGLINE, "", *grouped(examples=False),
+def welcome(top: str) -> str:
+    return "\n".join([top, TAGLINE, "", *grouped(examples=False),
                       "Run bindable --help for an example of each, or "
                       "bindable <command> --help."]) + "\n"
 
@@ -307,7 +307,8 @@ def main(
         return out.failed(Usage(f"{wrong.message}. Run: {wrong.prog} --help",
                                 code="usage"))
     if args.help:
-        out_stream.write(top_help())
+        top = "" if args.json else f"{banner(out_stream, stdin)}\n\n"
+        out_stream.write(top + top_help())
         return errors.OK
     if args.words is None and args.group is None:
         if args.json:  # for an agent: every command, as data
@@ -318,7 +319,7 @@ def main(
                      "same_as": f"bindable {c.alias_of}" if c.alias_of else None}
                     for c in COMMANDS]})
             return errors.OK
-        out_stream.write(welcome(out_stream))
+        out_stream.write(welcome(banner(out_stream, stdin)))
         return errors.OK
     if args.words is None:  # a group without a verb, such as: bindable agent
         build_parser().parse_args([args.group, "--help"])
@@ -342,6 +343,8 @@ def main(
     try:
         if args.words == "menu":
             return _menu(ctx, args, runner)
+        if args.words in ("status", "setup") and not args.json:
+            out.say(f"{banner(out.out, out.stdin)}\n")
         return _run(ctx, args, args.words, runner)
     except Stop as stop:
         return out.failed(stop)
@@ -445,6 +448,7 @@ def _menu(ctx: commands.Context, args: argparse.Namespace,
           runner: Callable[..., Any] | None) -> int:
     if not ctx.out.interactive:
         raise Usage("The menu needs a terminal. Run: bindable --help", code="no_terminal")
+    ctx.out.say(f"{banner(ctx.out.out, ctx.out.stdin)}\n")
     ctx.out.say(f"Bindable {__version__}")
     picked = choose("What would you like to do?", [label for label, _ in MENU], out=ctx.out.out)
     if picked is None or not MENU[picked][1]:

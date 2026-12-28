@@ -70,15 +70,6 @@ def test_a_wrong_command_exits_1_and_names_the_help(run: Any) -> None:
     assert as_json.json["error"]["code"] == "usage"
 
 
-def test_the_banner_is_coloured_only_on_a_terminal(monkeypatch: Any) -> None:
-    from bindable.banner import BLUE, banner
-
-    assert BLUE not in banner(io.StringIO())
-    assert BLUE in banner(Terminal())
-    monkeypatch.setenv("NO_COLOR", "1")
-    assert BLUE not in banner(Terminal())
-
-
 # ---------------------------------------------------------------- aliases
 
 

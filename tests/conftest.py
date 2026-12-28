@@ -300,6 +300,9 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setenv("BINDABLE_KEYRING", "off")
     monkeypatch.setenv("BINDABLE_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.delenv("NO_COLOR", raising=False)
+    for name in ("COLORTERM", "TERM_PROGRAM", "WT_SESSION"):  # not the tester's own terminal
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.delenv("BINDABLE_API_URL", raising=False)
     monkeypatch.delenv("BINDABLE_API_KEY", raising=False)
     yield tmp_path / "home"

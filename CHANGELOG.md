@@ -1,5 +1,13 @@
 # Changelog
 
+## Next release
+
+- The Bindable logo is at the top of `bindable`, `bindable --help`,
+  `bindable menu`, `bindable status` and `bindable setup`, on a terminal at
+  least 80 columns wide that shows 24-bit colour. Everywhere else (a narrower
+  terminal, `NO_COLOR`, a pipe) it is one line, `BINDABLE AI`. With `--json`
+  there is neither.
+
 ## 0.4.0 (not released)
 
 - `bindable setup --name NAME` uses your agent of that name if you have one,
