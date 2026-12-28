@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -87,23 +87,78 @@ def _credential_key(agent_id: str) -> str:
     return f"agent credential {agent_id}"
 
 
+def asks(ctx: Context) -> bool:
+    """Whether a person can be asked to choose: a terminal, without ``--json``
+    or ``--no-wait``."""
+    return ctx.out.interactive and ctx.wait.wait
+
+
 def resolve_agent(ctx: Context, given: str | None) -> str:
-    """The agent a command is for, as an Agent ID: ``--agent`` (an Agent ID or a
-    name), else the current one, else the only one."""
+    """The agent a command is for, as an Agent ID: the one named (an Agent ID or
+    a name), else the only one, else the one the person picks from a list."""
     if given:
         return str(_agent_by_id_or_name(ctx, given)["agent_id"])
-    current = ctx.state().get("current_agent")
-    if isinstance(current, str) and current:
-        return current
     agents = [a for a in _pages(ctx, "/v1/agents", "agents") if a.get("state") != "retired"]
     if len(agents) == 1:
         return str(agents[0]["agent_id"])
     if not agents:
         raise Usage("This Account has no agent yet. Run: bindable agent create --name NAME",
                     code="no_agent")
-    names = ", ".join(f"{a.get('display_name')} ({a.get('agent_id')})" for a in agents)
-    raise Usage(f"This Account has several agents; pass --agent with one of: {names}",
-                code="agent_ambiguous")
+    choices = [{"name": a.get("display_name"), "agent_id": str(a["agent_id"]),
+                "did_web": a.get("did_web"), "state": a.get("state"),
+                "gate": _gate_of(ctx, str(a["agent_id"]))} for a in agents]
+    lines = [line for number, choice in enumerate(choices, start=1)
+             for line in _choice_lines(number, choice)]
+    if not asks(ctx):
+        raise NotConfirmed("\n".join(["This Account has several agents. Name one of them and "
+                                      "run the command again:", *lines]),
+                           code="agent_needed", agents=choices)
+    ctx.out.say("Which agent?")
+    for line in lines:
+        ctx.out.say(line)
+
+    def find(answer: str) -> str | None:
+        number = _number(answer, len(choices))
+        if number is not None:
+            return str(choices[number]["agent_id"])
+        found = [a for a in agents if a["agent_id"] == answer] or _named(agents, answer)
+        if len(found) > 1:
+            ctx.out.say(f"Several agents are named {answer!r}. Give the number.")
+        return str(found[0]["agent_id"]) if len(found) == 1 else None
+
+    picked = _pick(ctx, "Number or name", find)
+    if picked is None:
+        raise Usage("No agent was chosen. Run the command again, or run: bindable agent list",
+                    code="agent_not_chosen")
+    return picked
+
+
+def _choice_lines(number: int, choice: dict[str, Any]) -> list[str]:
+    """One agent in the list to pick from, with both its names as the website
+    shows them."""
+    lead = f"{number:>3}. "
+    pad = " " * len(lead)
+    return [f"{lead}{choice['name'] or '(no name)'}  {choice['state'] or '?'}  "
+            f"Gate: {choice['gate'] or 'none'}",
+            f"{pad}Agent ID:    {choice['agent_id']}",
+            f"{pad}Web address: {choice['did_web'] or '?'}"]
+
+
+def _number(answer: str, count: int) -> int | None:
+    """The place in a list of ``count`` that a typed number stands for."""
+    if answer.isdecimal() and 1 <= int(answer) <= count:
+        return int(answer) - 1
+    return None
+
+
+def _pick(ctx: Context, question: str, find: Callable[[str], str | None]) -> str | None:
+    """Ask, and once more when the answer is not in the list."""
+    for again in (True, False):
+        found = find(ctx.out.ask_text(question))
+        if found is not None:
+            return found
+        ctx.out.say("That does not choose one." + (" Try once more." if again else ""))
+    return None
 
 
 def _named(agents: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
@@ -804,6 +859,8 @@ def receipt_list(ctx: Context, *, agent: str | None, limit: int = 20) -> Result:
     table = [("TIME", "OUTCOME", "ACTION", "RECEIPT ID")] + [
         (str(r["time"] or ""), str(r["outcome"]), str(r["action"] or ""),
          str(r["receipt_id"] or "")) for r in rows]
+    if asks(ctx):  # numbered, to pick one from
+        table = [(f"{'' if i == 0 else i:>3}  {row[0]}", *row[1:]) for i, row in enumerate(table)]
     widths = [max(len(row[i]) for row in table) for i in range(3)]
     lines = [f"Receipts for {label(name, agent_id)}, newest first:"]
     lines += ["  ".join([*(row[i].ljust(widths[i]) for i in range(3)), row[3]])
@@ -812,6 +869,26 @@ def receipt_list(ctx: Context, *, agent: str | None, limit: int = 20) -> Result:
         lines.append(f"More: bindable receipt list --agent {as_arg} --limit {min(200, limit * 2)}")
     lines.append("To see one: bindable receipt show ID")
     return Result(result, lines)
+
+
+def pick_receipt(ctx: Context, listed: Result) -> str | None:
+    """After the list, the ID of the Receipt the person picks from it, or None
+    when they leave."""
+    rows = listed.result["receipts"]
+    if not rows or not asks(ctx):
+        return None
+
+    def find(answer: str) -> str | None:
+        if not answer:
+            return ""
+        number = _number(answer, len(rows))
+        return str(rows[number]["receipt_id"]) if number is not None else None
+
+    picked = _pick(ctx, "Number of a Receipt to show (Enter to leave)", find)
+    if picked is None:
+        raise Usage("No Receipt was chosen. To see one: bindable receipt show ID",
+                    code="receipt_not_chosen")
+    return picked or None
 
 
 def receipt_show(ctx: Context, *, which: str) -> Result:
@@ -1130,9 +1207,9 @@ def agent_list(ctx: Context) -> Result:
     return Result({"agents": rows}, lines)
 
 
-def agent_show(ctx: Context, *, agent: str) -> Result:
+def agent_show(ctx: Context, *, agent: str | None) -> Result:
     """One agent, by Agent ID or name."""
-    agent_id = str(_agent_by_id_or_name(ctx, agent)["agent_id"])
+    agent_id = resolve_agent(ctx, agent)
     detail = ctx.api.call("GET", path("/v1/agents/{}", agent_id)) or {}
     gates = [str(gate_name(g)) for g in detail.get("gates") or [] if isinstance(g, dict)]
     held = detail.get("credential")
@@ -1156,9 +1233,9 @@ def agent_show(ctx: Context, *, agent: str) -> Result:
     return Result(result, lines)
 
 
-def agent_retire(ctx: Context, *, agent: str, yes: bool) -> Result:
+def agent_retire(ctx: Context, *, agent: str | None, yes: bool) -> Result:
     """Retire an agent. It stops it from acting, and it is permanent."""
-    found = _agent_by_id_or_name(ctx, agent)
+    found = _agent_by_id_or_name(ctx, agent or resolve_agent(ctx, None))
     agent_id = str(found["agent_id"])
     if found.get("state") == "retired":
         return Result({"agent_id": agent_id, "state": "retired", "already": True},

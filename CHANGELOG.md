@@ -1,7 +1,17 @@
 # Changelog
 
-## Next release
+## 0.5.0 (not released)
 
+- Every command for one agent (`agent show`, `agent retire`, `agent
+  credential`, `gate install`, `gate connect`, `gate status`, `receipt list`)
+  lets you pick it when you name none and have more than one: a numbered list
+  with each agent's name, state, Gate, Agent ID and web address; type the
+  number or the name. With one agent, it is used without asking. These
+  commands no longer go by the agent this machine used last.
+- With `--json` or `--no-wait`, or without a terminal, nothing is asked: the
+  command stops with exit code 3 and lists the agents.
+- `bindable receipt list` on a terminal numbers the Receipts and offers to
+  show one, as `bindable receipt show ID` does.
 - The Bindable logo is at the top of `bindable`, `bindable --help`,
   `bindable menu`, `bindable status` and `bindable setup`, on a terminal at
   least 80 columns wide that shows 24-bit colour. Everywhere else (a narrower

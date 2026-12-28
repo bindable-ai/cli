@@ -193,26 +193,27 @@ def build_parser() -> argparse.ArgumentParser:
     _leaf(agent, "list", "agent list")
     for name in ("create", "register"):
         _leaf(agent, name, f"agent {name}").add_argument("--name", help="the agent's name")
-    _leaf(agent, "show", "agent show").add_argument("agent", metavar="ID_OR_NAME",
-                                                    help="an Agent ID or an agent's name")
+    which = "an Agent ID or an agent's name; without it, you pick from a list"
+    _leaf(agent, "show", "agent show").add_argument("agent", metavar="ID_OR_NAME", nargs="?",
+                                                    help=which)
     retire = _leaf(agent, "retire", "agent retire")
-    retire.add_argument("agent", metavar="ID_OR_NAME", help="an Agent ID or an agent's name")
+    retire.add_argument("agent", metavar="ID_OR_NAME", nargs="?", help=which)
     retire.add_argument("--yes", action="store_true", help="do not ask; retire it")
     credential = _leaf(agent, "credential", "agent credential")
-    credential.add_argument("--agent", metavar="ID_OR_NAME")
+    credential.add_argument("--agent", metavar="ID_OR_NAME", help=which)
     credential.add_argument("--replace", action="store_true",
                             help="replace (and cancel) a credential in force, without asking")
 
     _, gate = _group(sub, "gate")
     install = _leaf(gate, "install", "gate install")
-    install.add_argument("--agent", metavar="ID_OR_NAME")
+    install.add_argument("--agent", metavar="ID_OR_NAME", help=which)
     install.add_argument("--gate", default="hosted-mcp", choices=["hosted-mcp"])
     connect = _leaf(gate, "connect", "gate connect")
-    connect.add_argument("--agent", metavar="ID_OR_NAME")
+    connect.add_argument("--agent", metavar="ID_OR_NAME", help=which)
     connect.add_argument("--client", choices=list(commands.CLIENTS))
     connect.add_argument("--apply", action="store_true",
                          help="run the client's command instead of printing it")
-    _leaf(gate, "status", "gate status").add_argument("--agent", metavar="ID_OR_NAME")
+    _leaf(gate, "status", "gate status").add_argument("--agent", metavar="ID_OR_NAME", help=which)
 
     _, receipt = _group(sub, "receipt")
     for into, name, words in ((receipt, "verify", "receipt verify"), (sub, "verify", "verify")):
@@ -223,7 +224,7 @@ def build_parser() -> argparse.ArgumentParser:
     _leaf(receipt, "show", "receipt show").add_argument("which", metavar="ID",
                                                        help="the ID of a Receipt")
     listing = _leaf(receipt, "list", "receipt list")
-    listing.add_argument("--agent", metavar="ID_OR_NAME")
+    listing.add_argument("--agent", metavar="ID_OR_NAME", help=which)
     listing.add_argument("--limit", type=_limit, default=20, metavar="N",
                          help="how many, 1 to 200 (default 20)")
 
@@ -364,6 +365,11 @@ def _run(ctx: commands.Context, args: argparse.Namespace, words: str,
          runner: Callable[..., Any] | None) -> int:
     result = _dispatch(ctx, args, words, runner)
     ctx.out.done(result.result, result.lines, ok=result.exit_code == errors.OK)
+    if words == "receipt list":
+        picked = commands.pick_receipt(ctx, result)
+        if picked:
+            shown = commands.receipt_show(ctx, which=picked)
+            ctx.out.done(shown.result, shown.lines)
     return result.exit_code
 
 
@@ -393,11 +399,12 @@ def _dispatch(ctx: commands.Context, args: argparse.Namespace, words: str,
     if words == "gate install":
         return commands.gate_install(ctx, agent=args.agent, gate=args.gate)
     if words == "gate connect":
+        agent_id = commands.resolve_agent(ctx, args.agent)
         client = args.client or (_pick_client(ctx) if ctx.out.interactive else None)
         if not client:
             raise Usage("Choose a client: bindable gate connect --client "
                         f"{'|'.join(commands.CLIENTS)}", code="client_missing")
-        return commands.gate_connect(ctx, agent=args.agent, client=client, apply=args.apply,
+        return commands.gate_connect(ctx, agent=agent_id, client=client, apply=args.apply,
                                      runner=runner)
     if words == "gate status":
         return commands.gate_status(ctx, agent=args.agent)

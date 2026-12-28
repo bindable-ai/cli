@@ -80,7 +80,15 @@ bindable agent show "My agent"
 bindable agent retire "My agent"
 ```
 
-`agent show` and `agent retire` take an Agent ID or a name. Retiring an agent
+`agent show` and `agent retire` take an Agent ID or a name.
+
+Every command for one agent (these two, and those that take `--agent`) can be
+run without naming it. If you have one agent, it is used. If you have more, the
+tool lists them with their state, Gate, Agent ID and web address, and you type a
+number or a name. With `--json` or `--no-wait`, or without a terminal, it does
+not ask: it stops with exit code 3 and lists the agents.
+
+Retiring an agent
 stops it from acting and is permanent, so the tool asks first (`--yes` skips the
 question).
 
@@ -146,8 +154,9 @@ bindable receipt verify --receipt ID
 ```
 
 `receipt list` shows the agent's Receipts, newest first: the time, the
-outcome (Released or Blocked), the action and the Receipt ID. `receipt show`
-sums one up: the action, its outcome, when it was decided, who signed it and
+outcome (Released or Blocked), the action and the Receipt ID. On a terminal the
+list is numbered: type a number to show that Receipt, or Enter to leave.
+`receipt show` sums one up: the action, its outcome, when it was decided, who signed it and
 the Agent ID. `bindable --json receipt show ID` gives every field.
 
 `receipt verify` asks Bindable to verify the Receipt online and prints
